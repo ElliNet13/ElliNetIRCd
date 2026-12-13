@@ -71,6 +71,8 @@ parser = argparse.ArgumentParser(
           TIMEOUT        kick inactive users after x seconds (default: 60)
           PING_TIMEOUT   PING inactive users x seconds before timeout (default: 5)
           LOGLEVEL       logging verbosity (default: WARNING)
+          AUTH_MAX_FAILURES  wrong NickServ passwords allowed before a lockout (default: 5)
+          AUTH_LOCKOUT   seconds the failures count for and a lockout lasts (default: 300)
     """)
 )
 parser.add_argument(

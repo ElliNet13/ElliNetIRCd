@@ -1,8 +1,13 @@
+import ellinetircd
 from ellinetircd.PluginAPI import GenericContext, PluginType
+from ellinetircd.config import config as cfg
+from ellinetircd.ratelimit import FailureLimiter
 from ellinetircd.accounts import get_connection, add_user, verify_password, UserNotFoundError, UserAlreadyExistsError
 from ellinetircd.user import BotUser
 from ellinetircd.utils import find_user_from_nick
 from typing import Optional
+import math
+import sqlite3
 import trio
 import logging
 import shlex
@@ -16,9 +21,50 @@ PLUGIN_ID = "NickServ"
 
 DATABASE_PATH = Path("NickServ.db")
 
+async def check_password(
+    bot: BotUser,
+    limiter: FailureLimiter,
+    cursor: sqlite3.Cursor,
+    user,
+    account: str,
+    password: str,
+    no_account_message: str,
+) -> bool:
+    """
+    Whether ``user`` proved they own ``account``, telling them why if not.
+
+    Wrong passwords are counted per IP address and per account, and once too
+    many were given the passwords are not even checked until the lockout is over.
+    """
+    ip_key = f"ip:{user.host}"
+    account_key = f"account:{account.lower()}"
+
+    wait = limiter.retry_after(ip_key, account_key)
+    if wait > 0:
+        logger.log(ellinetircd.SECURITY, "%s locked out of NickServ, tried account %s", user, account)
+        await bot.send_message(user, f"Too many wrong passwords, try again in {math.ceil(wait)} seconds.")
+        return False
+
+    try:
+        valid = verify_password(cursor, account, password)
+    except UserNotFoundError:
+        limiter.fail(ip_key)  # not the account, it would let anyone fill the memory
+        await bot.send_message(user, no_account_message)
+        return False
+
+    if not valid:
+        logger.log(ellinetircd.SECURITY, "Wrong NickServ password from %s for account %s", user, account)
+        limiter.fail(ip_key, account_key)
+        await bot.send_message(user, "Incorrect password.")
+        return False
+
+    limiter.clear(account_key)
+    return True
+
 async def setup(context: GenericContext):
     conn = get_connection()
     c = conn.cursor()
+    limiter = FailureLimiter(cfg.AUTH_MAX_FAILURES, cfg.AUTH_LOCKOUT)
     async with trio.open_nursery() as nursery:
         async with BotUser(nursery) as bot:
             await bot.register("NickServ")
@@ -71,12 +117,8 @@ async def setup(context: GenericContext):
                             await bot.send_message(user, "Usage: /msg NickServ IDENTIFY <password>")
                             continue
                         password = args[1]
-                        try:
-                            if not verify_password(c, user.nick, password):
-                                await bot.send_message(user, "Incorrect password.")
-                                continue
-                        except UserNotFoundError:
-                            await bot.send_message(user, "You do not have an account. Use /msg NickServ REGISTER to create one.")
+                        if not await check_password(bot, limiter, c, user, user.nick, password,
+                                                    "You do not have an account. Use /msg NickServ REGISTER to create one."):
                             continue
                         is_oper = user.identify()
                         await bot.send_message(user, "Login successful.")
@@ -91,12 +133,8 @@ async def setup(context: GenericContext):
                             await bot.send_message(user, "Usage: /msg NickServ GHOST <nickname> <password>")
                             continue
                         ghost_nick, password = args[1], args[2]
-                        try:
-                            if not verify_password(c, ghost_nick, password):
-                                await bot.send_message(user, "Incorrect password.")
-                                continue
-                        except UserNotFoundError:
-                            await bot.send_message(user, f"{ghost_nick} is not a registered nickname.")
+                        if not await check_password(bot, limiter, c, user, ghost_nick, password,
+                                                    f"{ghost_nick} is not a registered nickname."):
                             continue
 
                         ghost = find_user_from_nick(ghost_nick, ignore_case=True)

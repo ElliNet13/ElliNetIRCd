@@ -175,3 +175,32 @@ class TestNickServ(AsyncTestCase, TestIRC):
         # Nobody can ghost himself
         await owner.usend('PRIVMSG NickServ :GHOST nsghost secret')
         await self.expect(owner, "You can't ghost yourself.")
+
+    async def atest_brute_force_lockout(self, nursery) -> None:
+        await self.start_nickserv(nursery)
+
+        owner = await self.connect_user()
+        await self.register(owner, 'nsbrute')
+        await owner.usend('PRIVMSG NickServ :REGISTER rightpw')
+        await self.expect(owner, 'Registration successful.')
+        await owner.usend('QUIT')
+        await owner.waitforstate(QuitState)
+
+        attacker = await self.connect_user()
+        await attacker.usend(['NICK nsbrute', 'USER x 0 * :x'])
+        self.assertTrue(await attacker.waitforstate(UnidentifiedState))
+        await attacker.urecv()
+
+        for i in range(cfg.AUTH_MAX_FAILURES):
+            await attacker.usend(f'PRIVMSG NickServ :IDENTIFY wrong{i}')
+            await self.expect(attacker, 'Incorrect password.')
+
+        # Even the right password is not looked at anymore, whatever the command
+        await attacker.usend('PRIVMSG NickServ :IDENTIFY rightpw')
+        await self.expect(attacker, 'Too many wrong passwords, try again in')
+        self.assertIsInstance(attacker.state, UnidentifiedState)
+        other = await self.connect_user()
+        await self.register(other, 'nsbrute2')
+        await other.usend('PRIVMSG NickServ :GHOST nsbrute rightpw')
+        await self.expect(other, 'Too many wrong passwords, try again in')
+        self.assertIn('nsbrute', self._servlocal.users)
