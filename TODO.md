@@ -4,6 +4,6 @@
 
 
 ## Features (only add these in a update to a MINOR release)
-- [ ] Add kicking, banning, etc
-- [ ] Add way to kick people stealing nickname `GHOST <nickname> <password>`
-- [ ] Make a new state for NickServ not signed in
+- [x] Add kicking, banning, etc
+- [x] Add way to kick people stealing nickname `GHOST <nickname> <password>`
+- [x] Make a new state for NickServ not signed in

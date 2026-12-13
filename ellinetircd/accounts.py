@@ -1,6 +1,7 @@
 from ellinetircd.encryption import open_encrypted, generate_password
 from importlib.resources import files
 from argon2 import PasswordHasher
+from argon2.exceptions import VerificationError, InvalidHashError
 from typing import Optional
 from pathlib import Path
 import logging
@@ -46,10 +47,20 @@ def get_password_hash(cur: sqlite3.Cursor, name: str) -> Optional[str]:
     return fetch[0]
 
 def verify_password(cur: sqlite3.Cursor, name: str, password: str) -> bool:
+    """
+    Whether ``password`` is the password of account ``name``.
+
+    Raises :class:`UserNotFoundError` if there is no such account. A wrong
+    password returns False (argon2 raises on a mismatch, which is not
+    something callers should have to catch).
+    """
     password_hash = get_password_hash(cur, name)
     if password_hash is None:
         raise UserNotFoundError
-    return password_hasher.verify(password_hash, password)
+    try:
+        return password_hasher.verify(password_hash, password)
+    except (VerificationError, InvalidHashError):
+        return False
 
 def add_bot_user(cur: sqlite3.Cursor, bot_nick: str):
     if not does_user_exist(cur, bot_nick):

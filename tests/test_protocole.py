@@ -47,14 +47,14 @@ class TestTour(AsyncTestCase, TestIRC):
         await bob.usend('JOIN #whoischan')
         self.assertEqual(await bob.urecv(), textwrap.dedent('''\
             :whoisbob!~whoisbob@::1 JOIN #whoischan\r
-            :ip6-localhost 353 whoisbob = #whoischan :whoisbob\r
+            :ip6-localhost 353 whoisbob = #whoischan :@whoisbob\r
             :ip6-localhost 366 whoisbob #whoischan :End of /NAMES list.\r
             '''))
 
         await eve.usend('JOIN #whoischan')
         self.assertEqual(await eve.urecv(), textwrap.dedent('''\
             :whoiseve!~whoiseve@::1 JOIN #whoischan\r
-            :ip6-localhost 353 whoiseve = #whoischan :whoisbob whoiseve\r
+            :ip6-localhost 353 whoiseve = #whoischan :@whoisbob whoiseve\r
             :ip6-localhost 366 whoiseve #whoischan :End of /NAMES list.\r
             '''))
         self.assertEqual(await bob.urecv(), ':whoiseve!~whoiseve@::1 JOIN #whoischan\r\n')
@@ -93,9 +93,9 @@ class TestTour(AsyncTestCase, TestIRC):
             :ip6-localhost 001 bob :Welcome to the Internet Relay Network bob\r
             :ip6-localhost 002 bob :Your host is ip6-localhost, running version {ellinetircd.__version__}\r
             :ip6-localhost 003 bob :The server was created someday\r
-            :ip6-localhost 004 bob ellinetircd {ellinetircd.__version__} {"".join(usermodes)} \r
-            :ip6-localhost 005 bob AWAYLEN=0 CASEMAPPING=ascii CHANLIMIT=# CHANTYPES=# :are supported by this server\r
-            :ip6-localhost 005 bob HOSTLEN=63 KICKLEN=0 MAXLIST=b: MAXTARGETS=12 MODES=0 NICKLEN=15 STATUSMSG=@+ TOPICLEN=0 USERLEN=15 :are supported by this server\r
+            :ip6-localhost 004 bob ellinetircd {ellinetircd.__version__} {"".join(usermodes)} ob\r
+            :ip6-localhost 005 bob AWAYLEN=0 CASEMAPPING=ascii CHANLIMIT=# CHANMODES=b,,, CHANTYPES=# PREFIX=(o)@ :are supported by this server\r
+            :ip6-localhost 005 bob HOSTLEN=63 KICKLEN=255 MAXLIST=b:50 MAXTARGETS=12 MODES=4 NICKLEN=15 STATUSMSG=@+ TOPICLEN=0 USERLEN=15 :are supported by this server\r
             :ip6-localhost 422 bob :MOTD File is missing\r
             """))
         self.assertIsInstance(bob.state, RegisteredState)
@@ -119,7 +119,7 @@ class TestTour(AsyncTestCase, TestIRC):
         await bob.usend("JOIN #readthedocs")
         self.assertEqual(await bob.urecv(), textwrap.dedent("""\
             :bob!~bob@::1 JOIN #readthedocs\r
-            :ip6-localhost 353 bob = #readthedocs :bob\r
+            :ip6-localhost 353 bob = #readthedocs :@bob\r
             :ip6-localhost 366 bob #readthedocs :End of /NAMES list.\r
             """))
         self.assertIn('#readthedocs', self._servlocal.channels)
@@ -131,7 +131,7 @@ class TestTour(AsyncTestCase, TestIRC):
         await eve.usend("JOIN #readthedocs")
         self.assertEqual(await eve.urecv(), textwrap.dedent("""\
             :eve!~eve@::1 JOIN #readthedocs\r
-            :ip6-localhost 353 eve = #readthedocs :bob eve\r
+            :ip6-localhost 353 eve = #readthedocs :@bob eve\r
             :ip6-localhost 366 eve #readthedocs :End of /NAMES list.\r
             """))
         self.assertEqual(await bob.urecv(), ":eve!~eve@::1 JOIN #readthedocs\r\n")
@@ -152,7 +152,7 @@ class TestTour(AsyncTestCase, TestIRC):
         await eve.urecv()
         self.assertEqual(await liz.urecv(), textwrap.dedent("""\
             :liz!~liz@::1 JOIN #readthedocs\r
-            :ip6-localhost 353 liz = #readthedocs :bob eve liz\r
+            :ip6-localhost 353 liz = #readthedocs :@bob eve liz\r
             :ip6-localhost 366 liz #readthedocs :End of /NAMES list.\r
             """))
         self.assertIn(rtdchan, liz.channels)
@@ -182,7 +182,7 @@ class TestTour(AsyncTestCase, TestIRC):
         # Bob check users in the channel
         await bob.usend("NAMES #readthedocs")
         self.assertEqual(await bob.urecv(), textwrap.dedent("""\
-            :ip6-localhost 353 bob = #readthedocs :bob liz\r
+            :ip6-localhost 353 bob = #readthedocs :@bob liz\r
             :ip6-localhost 366 bob #readthedocs :End of /NAMES list.\r
             """))
 

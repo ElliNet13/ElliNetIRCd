@@ -5,6 +5,7 @@ from importlib.resources import files
 from pathlib import Path
 import shutil
 import os
+import re
 import signal
 
 from typing import TYPE_CHECKING, Optional
@@ -22,8 +23,7 @@ async def send_system_message(user: "User", messages: str|list[str], error: bool
         custom_numeric if custom_numeric is not None else "400"
     ) if error else "NOTICE"
 
-    if type(messages) == str:
-        messages_new = [messages]
+    messages_new = [messages] if isinstance(messages, str) else list(messages)
 
     for i, message in enumerate(messages_new):
         messages_new[i] = f":{servlocal.host} {message_type} {user.nick} :{message}"
@@ -58,13 +58,33 @@ def install_templates(destination: Path = Path(".").resolve()) -> None:
         with template.open("rb") as source, target.open("wb") as output:
             shutil.copyfileobj(source, output)
 
-def find_user_from_nick(nick: str) -> Optional["User"]:
+def find_user_from_nick(nick: str, ignore_case: bool = False) -> Optional["User"]:
     servlocal: "ServLocal" = ellinetircd.servlocal.get()
 
     for user in servlocal.users.values():
-        if user.nick == nick:
+        if user.nick is None:
+            continue
+        if user.nick == nick or (ignore_case and user.nick.lower() == nick.lower()):
             return user
     return None
+
+def normalize_mask(mask: str) -> str:
+    """
+    Turn whatever a user typed into a full ``nick!user@host`` mask:
+    ``bob`` -> ``bob!*@*``, ``bob!~bob`` -> ``bob!~bob@*``, ``*@1.2.3.4`` -> ``*!*@1.2.3.4``.
+    """
+    if "!" not in mask and "@" not in mask:
+        return f"{mask}!*@*"
+    if "!" not in mask:
+        return f"*!{mask}"
+    if "@" not in mask:
+        return f"{mask}@*"
+    return mask
+
+def mask_matches(mask: str, hostmask: str) -> bool:
+    """ Case-insensitive match of an IRC mask (``*`` and ``?`` wildcards) against a hostmask. """
+    pattern = re.escape(mask.lower()).replace(r"\*", ".*").replace(r"\?", ".")
+    return re.fullmatch(pattern, hostmask.lower(), re.DOTALL) is not None
 
 async def shutdown() -> None:
     """Shut down the server."""

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, List, Optional, Set, Union, Any
 import ellinetircd
 from ellinetircd.config import config as cfg
 from ellinetircd.exceptions import IRCException, Disconnect, BotException
-from ellinetircd.states import PasswordState, ConnectedState, QuitState, AnyState
+from ellinetircd.states import PasswordState, ConnectedState, RegisteredState, UnidentifiedState, QuitState, AnyState
 import ellinetircd.user
 from ellinetircd.utils import send_system_message, find_user_from_nick
 from ellinetircd.accounts import get_connection, does_user_exist, add_bot_user
@@ -118,6 +118,8 @@ class User:
         self._send_lock = trio.StrictFIFOLock()
         self.caps: Set[str] = set()
         self.modes = set()
+        # Account (NickServ) this connection is signed in to, if any
+        self._identified_as: Optional[str] = None
         self.database_connection = get_connection()
         self.database_cursor = self.database_connection.cursor()
 
@@ -161,18 +163,64 @@ class User:
         self._nick = nick
         if nick is None:
             return
+
+        # "r" tells the user is signed in to the account of the nick in use
+        if self.identified:
+            self.modes.add("r")
+        else:
+            self.modes.discard("r")
+
         opers = load_opers()["opers"]
+        had_oper = "o" in self.modes
+        self.modes.discard("o")  # granted again below if the new nick deserves it
         if nick in opers:
             if does_user_exist(self.database_cursor, nick):
-                self._nursery.start_soon(send_system_message, self, "Your nickname has been registered as an operator. You will be given the o mode once you login with NickServ.")
+                if self.identified:
+                    self.modes.add('o')
+                else:
+                    self._nursery.start_soon(send_system_message, self, "Your nickname has been registered as an operator. You will be given the o mode once you login with NickServ.")
             else:
                 self.modes.add('o') # they be an operator
                 self._nursery.start_soon(send_system_message, self, "Your nickname has been registered as an operator. You have been given the o mode.")
                 self._nursery.start_soon(send_system_message, self, "For security, it is strongly recommended that you create a account with NickServ.")
-        else:
-            if "o" in self.modes:
-                self.modes.remove("o")
-                self._nursery.start_soon(send_system_message, self, "You have changed to a nickname that is not registered as an operator. You have been removed the o mode.")
+        elif had_oper:
+            self._nursery.start_soon(send_system_message, self, "You have changed to a nickname that is not registered as an operator. You have been removed the o mode.")
+
+    @property
+    def identified(self) -> bool:
+        """ Whether the user is signed in to the NickServ account of the nick in use. """
+        return (
+            self._nick is not None
+            and self._identified_as is not None
+            and self._identified_as.lower() == self._nick.lower()
+        )
+
+    def requires_identification(self) -> bool:
+        """
+        Whether the nick in use belongs to a NickServ account the user has
+        not signed in to yet. Bots are never asked to.
+        """
+        if self._nick is None or "B" in self.modes or self.identified:
+            return False
+        return does_user_exist(self.database_cursor, self._nick)
+
+    def identify(self) -> bool:
+        """
+        Sign the user in to the account of the nick in use. Lifts the
+        restrictions of :class:`UnidentifiedState`.
+
+        Returns whether the o (operator) mode was granted.
+        """
+        if self._nick is None:
+            return False
+        self._identified_as = self._nick
+        self.modes.add("r")
+        is_oper = self._nick in load_opers()["opers"]
+        if is_oper:
+            self.modes.add("o")
+        if type(self.state) is UnidentifiedState:
+            self.state = RegisteredState(self)
+        return is_oper
 
     @realname.setter
     def realname(self, realname: str) -> None:
@@ -277,7 +325,9 @@ class User:
             await self.state.QUIT(f":{kick_msg}", kick=True)
         with trio.move_on_after(cfg.PING_TIMEOUT) as cs:
             try:
-                await self.stream.send_eof()
+                # Let a message being sent to the user go through, two tasks cannot send at once
+                async with self._send_lock:
+                    await self.stream.send_eof()
             except (trio.BrokenResourceError, OSError):
                 pass # client already died
         await self.stream.aclose()
@@ -316,7 +366,7 @@ class BotUser(User):
  
     async def __aenter__(self):
         self._nursery.start_soon(self.bot_serve)
-        if self.servlocal.pwd is not None:
+        if self.servlocal.pwd:
             await self.usend(f"PASS {self.servlocal.pwd}")
         return self
  
@@ -448,8 +498,11 @@ class BotUser(User):
             yield user, channel, message
 
     @User.nick.setter
-    def nick(self, nick: str):
+    def nick(self, nick: Optional[str]):
+        servlocal = ellinetircd.servlocal.get()
         if nick is None:
+            if self._nick is not None:
+                servlocal.users.pop(self._nick, None)
             self._nick = None
             return
         
@@ -457,6 +510,8 @@ class BotUser(User):
             raise BotException("Bot already registered, cannot change nick")
         else:
             self._nick = nick
+            # Without this nobody could message the bot, users find each other through servlocal.users
+            servlocal.users[nick] = self
             add_bot_user(self.database_cursor, nick)
             self.modes.add("r")
 

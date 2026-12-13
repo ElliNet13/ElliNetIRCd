@@ -6,14 +6,25 @@
 # Modifications licensed under the GNU General Public License v3.0 or later.
 
 import logging
+import time
 import trio
+from dataclasses import dataclass, field
 from functools import partial
-from typing import List, Set, Union
+from typing import Dict, List, Set, Union
 
 import ellinetircd
 import ellinetircd.user
+from ellinetircd.utils import mask_matches
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class Ban:
+    """ An entry of a channel ban list (channel mode ``+b``). """
+    mask: str
+    setter: str
+    set_at: int = field(default_factory=lambda: int(time.time()))
 
 
 class Channel:
@@ -25,6 +36,10 @@ class Channel:
             the channel name.
         users: Set[User]
             a set of user who is subscribe to the channel.
+        ops: Set[User]
+            the subset of ``users`` that are channel operators (``@``).
+        bans: Dict[str, Ban]
+            the ban list, indexed by the lowercased ban mask.
     """
 
     def __init__(self, name: str) -> None:
@@ -35,6 +50,8 @@ class Channel:
         """
         self._name = name
         self.users: Set["ellinetircd.user.User"] = set()
+        self.ops: Set["ellinetircd.user.User"] = set()
+        self.bans: Dict[str, Ban] = {}
 
     def __str__(self) -> str:
         """
@@ -54,6 +71,16 @@ class Channel:
             the name of the channel.
         """
         return self._name
+
+    def remove_user(self, user: "ellinetircd.user.User") -> None:
+        """ Drop ``user`` from the channel, along with its operator status. """
+        self.users.discard(user)
+        self.ops.discard(user)
+        user.channels.discard(self)
+
+    def is_banned(self, user: "ellinetircd.user.User") -> bool:
+        """ Whether the hostmask of ``user`` matches a mask of the ban list. """
+        return any(mask_matches(ban.mask, user.hostmask) for ban in self.bans.values())
 
     def _log_messages(self, messages: List[str]) -> None:
         """
