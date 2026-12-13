@@ -7,7 +7,7 @@
 
 __all__ = [
     'UserState', 'ConnectedState', 'PasswordState', 'RegisteredState',
-    'QuitState'
+    'UnidentifiedState', 'QuitState'
 ]
 
 import abc
@@ -24,10 +24,11 @@ from ellinetircd.exceptions import *
 import ellinetircd.user
 from ellinetircd.PluginAPI import CommandContext
 import ellinetircd.plugins
-from ellinetircd.utils import find_user_from_nick
+from ellinetircd.utils import find_user_from_nick, normalize_mask, send_system_message
 from ellinetircd.shared import usermodes
 
 if TYPE_CHECKING:
+    from ellinetircd.channel import Channel
     from ellinetircd.server import ServLocal
 
 FuncType = TypeVar('FuncType', bound=Callable[..., Any])
@@ -37,7 +38,16 @@ logger = logging.getLogger(__name__)
 nick_re = re.compile(r"[a-zA-Z][a-zA-Z0-9\-_]{1,15}")
 chan_re = re.compile(r"[&#][a-zA-Z0-9\-_]{1,49}")
 
-type AnyState = UserState | ConnectedState | PasswordState | RegisteredState | QuitState | None
+# Channel modes that can be set with MODE: o (operator, takes a nick) and b (ban, takes a mask)
+CHANNEL_MODES = "ob"
+KICKLEN = 255   # longest kick reason, advertised in ISUPPORT
+MAXBANS = 50    # longest ban list
+MAXMODES = 4    # most mode changes handled by one MODE command
+
+NICKSERV = "NickServ"
+IDENTIFY_HELP = f"/msg {NICKSERV} IDENTIFY <password>"
+
+type AnyState = UserState | ConnectedState | PasswordState | RegisteredState | UnidentifiedState | QuitState | None
 
 def _is_nullable(annotation: Any) -> bool:
     """ True for Optional[X], Union[X, None], X | None (and unresolved string forms of them). """
@@ -184,12 +194,17 @@ class UserState(metaclass=abc.ABCMeta):
         raise ErrUnknownError(self.user, "MODE", "Called while in the wrong state.")
 
     @command
+    async def KICK(self, *_) -> None:
+        raise ErrUnknownError(self.user, "KICK", "Called while in the wrong state.")
+
+    @command
     async def QUIT(self, reason: str = "", *, kick: bool = False) -> None:
         servlocal = ellinetircd.servlocal.get()
         if not kick:
             reason = 'Quit: ' + reason
         for chan in self.user.channels:
             chan.users.remove(self.user)
+            chan.ops.discard(self.user)
             await chan.send(f":{self.user.hostmask} QUIT :{reason}")
             if not chan.users:
                 servlocal.channels.pop(chan.name)
@@ -290,7 +305,11 @@ class ConnectedState(UserState):
 
     async def register(self) -> None:
         servlocal = ellinetircd.servlocal.get()
-        self.user.state = RegisteredState(self.user)
+        # A nick that belongs to a NickServ account is off limits until the user signs in
+        if self.user.requires_identification():
+            self.user.state = UnidentifiedState(self.user)
+        else:
+            self.user.state = RegisteredState(self.user)
         ellinetircd.update_status()
         await self.user.send(textwrap.dedent("""\
             :{host} 001 {nick} :Welcome to the Internet Relay Network {nick}
@@ -305,12 +324,47 @@ class ConnectedState(UserState):
                 version=ellinetircd.__version__,
                 # RPL_MYINFO (004), advertise availables modes
                 usermodes="".join(usermodes),
-                chanmodes="",
+                chanmodes=CHANNEL_MODES,
                 # RPL_ISUPPORT (005), advertise server capabilities
-                cap1 = "AWAYLEN=0 CASEMAPPING=ascii CHANLIMIT=# CHANTYPES=#",
-                cap2 = "HOSTLEN=63 KICKLEN=0 MAXLIST=b: MAXTARGETS=12 MODES=0 NICKLEN=15 STATUSMSG=@+ TOPICLEN=0 USERLEN=15"
+                cap1 = "AWAYLEN=0 CASEMAPPING=ascii CHANLIMIT=# CHANMODES=b,,, CHANTYPES=# PREFIX=(o)@",
+                cap2 = f"HOSTLEN=63 KICKLEN={KICKLEN} MAXLIST=b:{MAXBANS} MAXTARGETS=12 MODES={MAXMODES} NICKLEN=15 STATUSMSG=@+ TOPICLEN=0 USERLEN=15"
             )
         ).split('\n'))
+
+        if type(self.user.state) is UnidentifiedState:
+            await send_system_message(self.user, [
+                f"The nickname {self.user.nick} is registered. Sign in with {IDENTIFY_HELP} to use it, or pick another nickname with /nick.",
+            ])
+
+async def _change_nick(user: "ellinetircd.user.User", nickname: str) -> None:
+    """
+    Change the nick of a registered user (identified or not), telling the
+    channels the user is in. The user is moved to / from UnidentifiedState
+    when the new nick belongs to a NickServ account they have not signed in to.
+    """
+    servlocal = ellinetircd.servlocal.get()
+
+    if nickname in servlocal.users:
+        raise ErrNicknameInUse(nickname)
+    if not nick_re.match(nickname):
+        raise ErrErroneusNickname(nickname)
+
+    old_hostmask = user.hostmask
+    async with trio.open_nursery() as nursery:
+        for chan in user.channels:
+            nursery.start_soon(chan.send, f":{old_hostmask} NICK {nickname}")
+
+    user.nick = nickname
+
+    if user.requires_identification():
+        if type(user.state) is RegisteredState:
+            user.state = UnidentifiedState(user)
+            await send_system_message(user, [
+                f"The nickname {nickname} is registered. Sign in with {IDENTIFY_HELP} to use it, or pick another nickname with /nick.",
+            ])
+    elif type(user.state) is UnidentifiedState:
+        user.state = RegisteredState(user)
+        await send_system_message(user, ["You are not using a registered nickname anymore, you can talk again."])
 
 class RegisteredStateMeta(abc.ABCMeta):
     def __new__(mcls, name, bases, attrs):
@@ -373,19 +427,11 @@ class RegisteredState(UserState, metaclass=RegisteredStateMeta):
 
     @command
     async def NICK(self, nickname: str) -> None:
-        servlocal = ellinetircd.servlocal.get()
+        await _change_nick(self.user, nickname)
 
-        if nickname in servlocal.users:
-            raise ErrNicknameInUse(nickname)
-        if not nick_re.match(nickname):
-            raise ErrErroneusNickname(nickname)
-
-        old_hostmask = self.user.hostmask
-        async with trio.open_nursery() as nursery:
-            for chan in self.user.channels:
-                nursery.start_soon(chan.send, f":{old_hostmask} NICK {nickname}")
-
-        self.user.nick = nickname
+    def _can_moderate(self, chan: "Channel") -> bool:
+        """ Channel operators, and IRC operators anywhere, may kick, ban and give @. """
+        return self.user in chan.ops or "o" in self.user.modes
 
     @command
     async def JOIN(self, channels: str) -> None:
@@ -399,9 +445,13 @@ class RegisteredState(UserState, metaclass=RegisteredStateMeta):
 
             # Find or create the channel, add the user in it
             chan = servlocal.channels.get(channel)
+            if chan is not None and chan.is_banned(self.user):
+                await self.user.send(ErrBannedFromChan.format(self.user.nick, channel))
+                continue
             if not chan:
                 chan = Channel(channel)
                 servlocal.channels[chan.name] = chan
+                chan.ops.add(self.user)  # whoever creates a channel runs it
                 ellinetircd.update_status()
             chan.users.add(self.user)
             self.user.channels.add(chan)
@@ -426,8 +476,7 @@ class RegisteredState(UserState, metaclass=RegisteredStateMeta):
                 await self.user.send(ErrNotOnChannel.format(channel))
                 continue
 
-            self.user.channels.remove(chan)
-            chan.users.remove(self.user)
+            chan.remove_user(self.user)
             if not chan.users:
                 servlocal.channels.pop(chan.name)
                 ellinetircd.update_status()
@@ -452,7 +501,10 @@ class RegisteredState(UserState, metaclass=RegisteredStateMeta):
                 f":{host} 353 {nick} = {chan} :{some_users}"
                 # merged all users in a str and split it by MAXLINELEN chunks
                 for some_users in textwrap.wrap(
-                    ' '.join(sorted(user.nick for user in chan.users)),
+                    ' '.join(
+                        ("@" if user in chan.ops else "") + user.nick
+                        for user in sorted(chan.users, key=lambda user: user.nick or "")
+                    ),
                     width=ellinetircd.MAXLINELEN - len(host) - len(nick) - len(channel) - 13
                 )
             ])
@@ -489,6 +541,10 @@ class RegisteredState(UserState, metaclass=RegisteredStateMeta):
                 await self.user.send(ErrNoSuchNick.format(target))
                 continue
 
+            if isinstance(chan_or_user, ellinetircd.channel.Channel) and self.user not in chan_or_user.users:
+                await self.user.send(ErrCannotSendToChan.format(self.user.nick, target))
+                continue
+
             line = f":{self.user.hostmask} PRIVMSG {target} :{text}"
 
             await chan_or_user.send(line, skipusers={self.user})
@@ -509,6 +565,9 @@ class RegisteredState(UserState, metaclass=RegisteredStateMeta):
 
             if not chan_or_user:
                 continue
+
+            if isinstance(chan_or_user, ellinetircd.channel.Channel) and self.user not in chan_or_user.users:
+                continue  # no external messages, and NOTICEs never get error replies
 
             line = f":{self.user.hostmask} NOTICE {target} :{text}"
 
@@ -592,7 +651,7 @@ class RegisteredState(UserState, metaclass=RegisteredStateMeta):
         )
 
     @command
-    async def MODE(self, target: Optional[str] = None, modes: Optional[str] = None) -> None:
+    async def MODE(self, target: Optional[str] = None, modes: Optional[str] = None, *params: str) -> None:
         servlocal = ellinetircd.servlocal.get()
         host = servlocal.host
         nick = self.user.nick
@@ -667,12 +726,17 @@ class RegisteredState(UserState, metaclass=RegisteredStateMeta):
 
             return
 
-        # Channel MODE query (Channels don't have modes yet)
+        # Channel MODE
         if target.startswith("#") or target.startswith("&"):
-            if target not in servlocal.channels:
+            chan = servlocal.channels.get(target)
+            if chan is None:
                 await self.user.send(
                     ErrNoSuchChannel.format(target)
                 )
+                return
+
+            if modes:
+                await self._channel_mode(chan, modes, params)
                 return
 
             await self.user.send(
@@ -687,6 +751,164 @@ class RegisteredState(UserState, metaclass=RegisteredStateMeta):
         await self.user.send(
             ErrNoSuchNick.format(target)
         )
+
+    async def _channel_mode(self, chan: "Channel", modes: str, params: tuple[str, ...]) -> None:
+        """
+        Handle ``MODE <channel> <modes> [params...]``: ``+o/-o <nick>`` gives
+        or takes channel operator, ``+b/-b <mask>`` edits the ban list and
+        ``b`` alone (or ``+b``) lists it.
+        """
+        from ellinetircd.channel import Ban
+
+        servlocal = ellinetircd.servlocal.get()
+        host = servlocal.host
+        me = self.user.nick
+        remaining = list(params)
+        adding = True
+        applied: list[tuple[str, str, str]] = []  # (sign, mode, argument)
+        list_bans = False
+        handled = 0
+
+        for mode in modes:
+            if mode in "+-":
+                adding = mode == "+"
+                continue
+
+            if mode not in CHANNEL_MODES:
+                await self.user.send(f":{host} 472 {me} {mode} :is unknown mode char to me")
+                continue
+
+            if mode == "b" and not remaining:
+                list_bans = list_bans or adding  # "MODE #chan b" asks for the ban list
+                continue
+            if not remaining:
+                await self.user.send(ErrNeedMoreParams.format("MODE"))
+                continue
+            argument = remaining.pop(0)
+
+            if not self._can_moderate(chan):
+                raise ErrChanOPrivsNeeded(me, chan.name)
+            if handled >= MAXMODES:
+                continue
+            handled += 1
+
+            if mode == "o":
+                target = servlocal.users.get(argument)
+                if target is None:
+                    await self.user.send(ErrNoSuchNick.format(argument))
+                elif target not in chan.users:
+                    await self.user.send(ErrUserNotInChannel.format(me, argument, chan.name))
+                elif adding and target not in chan.ops:
+                    chan.ops.add(target)
+                    applied.append(("+", "o", argument))
+                elif not adding and target in chan.ops:
+                    chan.ops.discard(target)
+                    applied.append(("-", "o", argument))
+            else:
+                mask = normalize_mask(argument)
+                if adding:
+                    if mask.lower() in chan.bans:
+                        continue
+                    if len(chan.bans) >= MAXBANS:
+                        await self.user.send(ErrBanListFull.format(me, chan.name, mask))
+                        continue
+                    chan.bans[mask.lower()] = Ban(mask, self.user.hostmask)
+                    applied.append(("+", "b", mask))
+                elif chan.bans.pop(mask.lower(), None) is not None:
+                    applied.append(("-", "b", mask))
+
+        if applied:
+            changes = ""
+            last_sign = ""
+            for sign, mode, _ in applied:
+                if sign != last_sign:
+                    changes += sign
+                    last_sign = sign
+                changes += mode
+            arguments = " ".join(argument for _, _, argument in applied)
+            await chan.send(f":{self.user.hostmask} MODE {chan.name} {changes} {arguments}")
+
+        if list_bans:
+            await self.user.send([
+                *[
+                    f":{host} 367 {me} {chan.name} {ban.mask} {ban.setter} {ban.set_at}"
+                    for ban in chan.bans.values()
+                ],
+                f":{host} 368 {me} {chan.name} :End of channel ban list",
+            ])
+
+    @command
+    async def KICK(self, channel: str, targets: str, reason: Optional[str] = None) -> None:
+        servlocal = ellinetircd.servlocal.get()
+        me = self.user.nick
+
+        chan = servlocal.channels.get(channel)
+        if chan is None:
+            raise ErrNoSuchChannel(channel)
+        if not self._can_moderate(chan):
+            if self.user not in chan.users:
+                raise ErrNotOnChannel(channel)
+            raise ErrChanOPrivsNeeded(me, channel)
+
+        reason = (reason or me or "")[:KICKLEN]
+        for nick in targets.split(','):
+            victim = servlocal.users.get(nick)
+            if victim is None or victim not in chan.users:
+                await self.user.send(ErrUserNotInChannel.format(me, nick, channel))
+                continue
+
+            # The kicked user is told too, so tell the channel before dropping them
+            await chan.send(f":{self.user.hostmask} KICK {channel} {nick} :{reason}")
+            chan.remove_user(victim)
+
+        if not chan.users:
+            servlocal.channels.pop(chan.name, None)
+            ellinetircd.update_status()
+
+
+class UnidentifiedState(UserState):
+    """
+    The user is registered to the server with a nickname that belongs to a
+    NickServ account, but did not sign in to it yet.
+
+    Until they do (``/msg NickServ IDENTIFY <password>``) or switch to another
+    nickname, they can only talk to NickServ, change nick, ping and quit.
+    """
+
+    @command
+    async def NICK(self, nickname: str) -> None:
+        await _change_nick(self.user, nickname)
+
+    @command
+    async def PRIVMSG(self, targets: str, text: str) -> None:
+        servlocal = ellinetircd.servlocal.get()
+
+        for target in targets.split(','):
+            if target != NICKSERV:
+                raise ErrUnknownError(self.user, "PRIVMSG", f"You must sign in first, only {NICKSERV} can be messaged: {IDENTIFY_HELP}")
+
+            nickserv = servlocal.users.get(NICKSERV)
+            if nickserv is None:
+                await self.user.send(ErrNoSuchNick.format(target))
+                continue
+
+            line = f":{self.user.hostmask} PRIVMSG {target} :{text}"
+            await nickserv.send(line)
+
+            if "echo-message" in self.user.caps:
+                await self.user.send(line)
+
+
+def _deny_until_identified(cmd: str) -> Callable[..., Any]:
+    @command
+    async def denied(self: UnidentifiedState, *_: str) -> None:
+        raise ErrUnknownError(self.user, cmd, f"You must sign in to your nickname first: {IDENTIFY_HELP}")
+    denied.__name__ = cmd
+    return denied
+
+for _cmd in ("JOIN", "PART", "NAMES", "LIST", "WHO", "WHOIS", "NOTICE", "MODE", "KICK"):
+    setattr(UnidentifiedState, _cmd, _deny_until_identified(_cmd))
+
 
 class QuitState(UserState):
     """ The user sent the QUIT command, no more message should be processed """

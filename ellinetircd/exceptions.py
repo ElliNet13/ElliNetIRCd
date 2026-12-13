@@ -55,6 +55,11 @@ class ErrNoSuchChannel(IRCException):
     msg = "{} :No such channel"
     code = 403
 
+class ErrCannotSendToChan(IRCException):
+    # <nick> <channel> :<info>
+    msg = "{} {} :Cannot send to channel"
+    code = 404
+
 class ErrNoRecipient(IRCException):
     msg = ":No recipient given ({})"
     code = 411
@@ -79,6 +84,11 @@ class ErrNicknameInUse(IRCException):
     msg = "{} :Nickname is already in use"
     code = 433
 
+class ErrUserNotInChannel(IRCException):
+    # <nick> <target nick> <channel> :<info>
+    msg = "{} {} {} :They aren't on that channel"
+    code = 441
+
 class ErrNotOnChannel(IRCException):
     msg = "{} :You're not on that channel"
     code = 442
@@ -98,3 +108,18 @@ class ErrAlreadyRegistred(IRCException):
 class ErrPasswdMismatch(IRCException):
     msg = ":Password incorrect"
     code = 464
+
+class ErrBannedFromChan(IRCException):
+    # <nick> <channel> :<info>
+    msg = "{} {} :Cannot join channel (+b)"
+    code = 474
+
+class ErrBanListFull(IRCException):
+    # <nick> <channel> <mask> :<info>
+    msg = "{} {} {} :Channel ban list is full"
+    code = 478
+
+class ErrChanOPrivsNeeded(IRCException):
+    # <nick> <channel> :<info>
+    msg = "{} {} :You're not channel operator"
+    code = 482
