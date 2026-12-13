@@ -14,6 +14,8 @@ import tracemalloc
 
 import ellinetircd
 from ellinetircd import sdnotify
+from ellinetircd.config import config as cfg
+from ellinetircd.ratelimit import FailureLimiter
 from ellinetircd.exceptions import Disconnect
 from ellinetircd.user import User
 from ellinetircd.PluginAPI import GenericContext
@@ -78,7 +80,14 @@ class Server:
     async def run_plugins(self) -> None:
         for plugin in self._plugins:
             if isinstance(plugin, GenericPlugin):
-                self._nursery.start_soon(plugin.load, GenericContext())
+                self._nursery.start_soon(self._run_plugin, plugin)
+
+    async def _run_plugin(self, plugin: GenericPlugin) -> None:
+        """ A plugin that crashes must not take the server with it. """
+        try:
+            await plugin.load(GenericContext())
+        except Exception:
+            logger.exception("Plugin %s crashed.", plugin)
 
 
 @dataclasses.dataclass(eq=False)
@@ -88,6 +97,10 @@ class ServLocal:
     users: Dict[str, User]
     channels: Dict[str, "ellinetircd.channel.Channel"]
     plugins: list[ellinetircd.plugins.PluginBase]
+    # Wrong server passwords, by IP address
+    pass_limiter: FailureLimiter = dataclasses.field(
+        default_factory=lambda: FailureLimiter(cfg.AUTH_MAX_FAILURES, cfg.AUTH_LOCKOUT)
+    )
 
     def __repr__(self) -> str:
         return (

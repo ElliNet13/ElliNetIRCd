@@ -10,7 +10,7 @@ import time
 import trio
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Dict, List, Set, Union
+from typing import Dict, List, Optional, Set, Union
 
 import ellinetircd
 import ellinetircd.user
@@ -95,7 +95,7 @@ class Channel:
     async def send(
         self,
         messages: Union[str, List[str]],
-        skipusers: Set["ellinetircd.user.User"] = set(),
+        skipusers: Optional[Set["ellinetircd.user.User"]] = None,
     ) -> None:
         """"
         Send many messages to each user subscribed to this channel.
@@ -109,10 +109,10 @@ class Channel:
         if isinstance(messages, str):
             messages = [messages]
 
-        async with trio.open_nursery() as self._nursery:
+        async with trio.open_nursery() as nursery:
             self._log_messages(messages)
-            for user in self.users.difference(skipusers):
-                self._nursery.start_soon(partial(
+            for user in self.users.difference(skipusers or set()):
+                nursery.start_soon(partial(
                     user.send,
                     messages,
                     log=logger.isEnabledFor(logging.DEBUG)

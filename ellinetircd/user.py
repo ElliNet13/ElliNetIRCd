@@ -18,7 +18,7 @@ from ellinetircd.config import config as cfg
 from ellinetircd.exceptions import IRCException, Disconnect, BotException
 from ellinetircd.states import PasswordState, ConnectedState, RegisteredState, UnidentifiedState, QuitState, AnyState
 import ellinetircd.user
-from ellinetircd.utils import send_system_message, find_user_from_nick
+from ellinetircd.utils import send_system_message, find_user_from_nick, redact_secrets
 from ellinetircd.accounts import get_connection, does_user_exist, add_bot_user
 from ellinetircd.utils import Fuse
 
@@ -56,7 +56,7 @@ class message_regex:
     def __init__(self) -> None:
         self._regex = re.compile(r"""
             (?P<command>[A-Za-z]+)
-            (?P<middle>(?:\ [^\ :]+)*)
+            (?P<middle>(?:\ [^\ :][^\ ]*)*)
             (?:\ :(?P<trailing>.+))?
         """, re.VERBOSE)
 
@@ -92,6 +92,10 @@ _safenets = [
 def load_opers():
     with open("opers.yaml", "r", encoding="utf-8") as f:
         config = yaml.safe_load(f)
+    if not isinstance(config, dict):
+        config = {}
+    if not config.get("opers"):
+        config["opers"] = []
     return config
 
 def save_opers(opers):
@@ -231,7 +235,10 @@ class User:
         if nick not in _unsafe_nicks:
             return True
 
-        ip = ipaddress.ip_address(self._addr[0])
+        try:
+            ip = ipaddress.ip_address(self._addr[0].split("%", 1)[0])  # drop the scope of fe80::1%eth0
+        except ValueError:
+            return False
         return any(ip in net for net in _safenets)
 
     async def ping_forever(self) -> None:
@@ -281,7 +288,7 @@ class User:
                 # log in DEBUG
                 if not (message.startswith(b'PING') or message.startswith(b'PONG')
                    ) or logger.isEnabledFor(logging.DEBUG):
-                    logger.log(ellinetircd.IO, "recv from %s: %s", self, message)
+                    logger.log(ellinetircd.IO, "recv from %s: %s", self, redact_secrets(message))
 
                 # Parse the message
                 try:
@@ -322,13 +329,13 @@ class User:
         if self.state is None:
             raise ValueError("User state is None")
         if type(self.state) != QuitState:
-            await self.state.QUIT(f":{kick_msg}", kick=True)
+            await self.state.QUIT(kick_msg, kick=True)
         with trio.move_on_after(cfg.PING_TIMEOUT) as cs:
             try:
                 # Let a message being sent to the user go through, two tasks cannot send at once
                 async with self._send_lock:
                     await self.stream.send_eof()
-            except (trio.BrokenResourceError, OSError):
+            except (trio.BrokenResourceError, trio.ClosedResourceError, OSError):
                 pass # client already died
         await self.stream.aclose()
         self._nursery.cancel_scope.cancel()
@@ -344,11 +351,16 @@ class User:
         if isinstance(messages, str):
             messages = [messages]
 
-        async with self._send_lock:
-            if log:
-                for msg in messages:
-                    logger.log(ellinetircd.IO, "send to %s: %s", self, msg)
-            await self.stream.send_all(b"".join(f"{msg}\r\n".encode() for msg in messages))
+        try:
+            async with self._send_lock:
+                if log:
+                    for msg in messages:
+                        logger.log(ellinetircd.IO, "send to %s: %s", self, redact_secrets(msg))
+                await self.stream.send_all(b"".join(f"{msg}\r\n".encode() for msg in messages))
+        except (trio.BrokenResourceError, trio.ClosedResourceError, OSError) as exc:
+            # The connection is dead. That is the problem of this user, whose own task
+            # notices it, not of whoever was talking to them (or of everyone in a channel).
+            logger.debug("Could not send to %s: %r", self, exc)
 
 class BotUser(User):
     def __init__(self, nursery: trio.Nursery):

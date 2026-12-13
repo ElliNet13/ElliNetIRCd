@@ -11,6 +11,7 @@ __all__ = [
 ]
 
 import abc
+import hmac
 import inspect
 import logging
 import re
@@ -35,8 +36,14 @@ FuncType = TypeVar('FuncType', bound=Callable[..., Any])
 
 
 logger = logging.getLogger(__name__)
-nick_re = re.compile(r"[a-zA-Z][a-zA-Z0-9\-_]{1,15}")
+# Always use fullmatch() with these, a nick like "bob!x@y" must not pass for "bob"
+nick_re = re.compile(r"[a-zA-Z][a-zA-Z0-9\-_]{1,14}")  # NICKLEN=15
 chan_re = re.compile(r"[&#][a-zA-Z0-9\-_]{1,49}")
+
+def _nick_taken(nickname: str, user: "ellinetircd.user.User") -> bool:
+    """ Whether another user already has this nick, nicks are case insensitive (CASEMAPPING=ascii). """
+    other = find_user_from_nick(nickname, ignore_case=True)
+    return other is not None and other is not user
 
 # Channel modes that can be set with MODE: o (operator, takes a nick) and b (ban, takes a mask)
 CHANNEL_MODES = "ob"
@@ -207,7 +214,7 @@ class UserState(metaclass=abc.ABCMeta):
             chan.ops.discard(self.user)
             await chan.send(f":{self.user.hostmask} QUIT :{reason}")
             if not chan.users:
-                servlocal.channels.pop(chan.name)
+                servlocal.channels.pop(chan.name, None)
         self.user.channels.clear()
         self.user.state = QuitState(self.user)
 
@@ -216,10 +223,16 @@ class PasswordState(UserState):
     @command
     async def PASS(self, password: str) -> None:
         servlocal = ellinetircd.servlocal.get()
-        if password != servlocal.pwd:
+        key = f"ip:{self.user.host}"
+        if servlocal.pass_limiter.retry_after(key) > 0:
+            logger.log(ellinetircd.SECURITY, "Too many invalid passwords from %s", self.user)
+            raise Disconnect("Too many wrong passwords")
+        if not hmac.compare_digest(password.encode(), (servlocal.pwd or "").encode()):
             logger.log(ellinetircd.SECURITY, "Invalid password for %s", self.user)
+            servlocal.pass_limiter.fail(key)
             raise ErrPasswdMismatch()
 
+        servlocal.pass_limiter.clear(key)
         self.user.state = ConnectedState(self.user)
 
 
@@ -255,6 +268,8 @@ class ConnectedState(UserState):
         elif subcommand == 'LIST':
             await self.user.send(f":{host} CAP * LIST :{caps}")
         elif subcommand == 'REQ':
+            if not params:
+                raise ErrNeedMoreParams("CAP")
             requested = set(params[-1].split())
 
             supported = CAPS
@@ -290,9 +305,9 @@ class ConnectedState(UserState):
     @command
     async def NICK(self, nickname: str) -> None:
         servlocal = ellinetircd.servlocal.get()
-        if nickname in servlocal.users:
+        if _nick_taken(nickname, self.user):
             raise ErrNicknameInUse(nickname)
-        if not nick_re.match(nickname):
+        if not nick_re.fullmatch(nickname):
             raise ErrErroneusNickname(nickname)
         if not self.user.can_use_nick(nickname):
             logger.log(ellinetircd.SECURITY, '%s tried to use nick %s', self.user, nickname)
@@ -344,9 +359,12 @@ async def _change_nick(user: "ellinetircd.user.User", nickname: str) -> None:
     """
     servlocal = ellinetircd.servlocal.get()
 
-    if nickname in servlocal.users:
+    if _nick_taken(nickname, user):
         raise ErrNicknameInUse(nickname)
-    if not nick_re.match(nickname):
+    if not nick_re.fullmatch(nickname):
+        raise ErrErroneusNickname(nickname)
+    if not user.can_use_nick(nickname):
+        logger.log(ellinetircd.SECURITY, '%s tried to use nick %s', user, nickname)
         raise ErrErroneusNickname(nickname)
 
     old_hostmask = user.hostmask
@@ -439,12 +457,14 @@ class RegisteredState(UserState, metaclass=RegisteredStateMeta):
         from ellinetircd.channel import Channel
 
         for channel in channels.split(','):
-            if not chan_re.match(channel):
+            if not chan_re.fullmatch(channel):
                 await self.user.send(ErrNoSuchChannel.format(channel))
                 continue
 
             # Find or create the channel, add the user in it
             chan = servlocal.channels.get(channel)
+            if chan is not None and self.user in chan.users:
+                continue  # already there
             if chan is not None and chan.is_banned(self.user):
                 await self.user.send(ErrBannedFromChan.format(self.user.nick, channel))
                 continue
@@ -509,10 +529,10 @@ class RegisteredState(UserState, metaclass=RegisteredStateMeta):
                 )
             ])
 
-        await self.user.send(f":{host} 366 {nick} {chan} :End of /NAMES list.")
+        await self.user.send(f":{host} 366 {nick} {channel} :End of /NAMES list.")
             
     @command
-    async def LIST(self) -> None:
+    async def LIST(self, channels: Optional[str] = None) -> None:
         servlocal = ellinetircd.servlocal.get()
         host = servlocal.host
         nick = self.user.nick
@@ -699,8 +719,9 @@ class RegisteredState(UserState, metaclass=RegisteredStateMeta):
                 if mode == "o" and "B" in user.modes and not adding:
                     # Bots cannot be demoted
                     await self.user.send(
-                        f":{host} 550"
-                    )   
+                        f":{host} 481 {nick} :Permission Denied- Bots cannot be demoted"
+                    )
+                    continue
 
                 # Ignore unknown modes for now
                 if mode not in usermodes:

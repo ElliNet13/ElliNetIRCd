@@ -21,17 +21,28 @@ async def setup(context: GenericContext):
                 if channel:
                     continue
 
-                if not "o" in user.modes:
-                    await bot.send_message(user, "You must be an operator to use AdminServ.")
+                if "B" in user.modes: # Bots can't use OperServ
                     continue
 
-                args = shlex.split(message)
+                if not "o" in user.modes:
+                    await bot.send_message(user, "You must be an operator to use OperServ.")
+                    continue
+
+                try:
+                    args = shlex.split(message)
+                except ValueError: # unbalanced quotes
+                    await bot.send_message(user, "Could not understand that, check your quotes.")
+                    continue
+                if not args:
+                    continue
+
                 match args[0].upper():
                     case "HELP":
                         await bot.send_message(user, "Available commands:")
                         await bot.send_message(user, "/msg OperServ shutdown - Shuts down the server")
                     
                     case "SHUTDOWN":
+                        logger.warning("%s shut the server down", user)
                         await shutdown()
                         break
 

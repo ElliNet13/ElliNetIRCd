@@ -27,12 +27,31 @@ def get_connection():
     .read_text(encoding="utf-8"))
     return conn
 
-def add_user(cur: sqlite3.Cursor, name: str, password: str, email: Optional[str] = None):
+def hash_password(password: str) -> str:
+    """ Slow on purpose, call it with trio.to_thread.run_sync() so the server keeps running meanwhile. """
+    return password_hasher.hash(password)
+
+def verify_hash(password_hash: str, password: str) -> bool:
+    """ Whether ``password`` gives ``password_hash``. Slow on purpose too. """
+    try:
+        return password_hasher.verify(password_hash, password)
+    except (VerificationError, InvalidHashError):
+        return False
+
+def add_user(
+    cur: sqlite3.Cursor,
+    name: str,
+    password: str,
+    email: Optional[str] = None,
+    *,
+    password_hash: Optional[str] = None,
+):
+    """ Create an account. Give ``password_hash`` (see :func:`hash_password`) if it was hashed already. """
     if does_user_exist(cur, name):
         raise UserAlreadyExistsError
     cur.execute(
         "INSERT INTO accounts (name, password_hash, email, registered_at) VALUES (?, ?, ?, ?)",
-        (name, password_hasher.hash(password), email, int(time.time()))
+        (name, password_hash or hash_password(password), email, int(time.time()))
     )
 
 def does_user_exist(cur: sqlite3.Cursor, name: str) -> bool:
@@ -57,10 +76,7 @@ def verify_password(cur: sqlite3.Cursor, name: str, password: str) -> bool:
     password_hash = get_password_hash(cur, name)
     if password_hash is None:
         raise UserNotFoundError
-    try:
-        return password_hasher.verify(password_hash, password)
-    except (VerificationError, InvalidHashError):
-        return False
+    return verify_hash(password_hash, password)
 
 def add_bot_user(cur: sqlite3.Cursor, bot_nick: str):
     if not does_user_exist(cur, bot_nick):

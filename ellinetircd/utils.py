@@ -82,14 +82,50 @@ def normalize_mask(mask: str) -> str:
     return mask
 
 def mask_matches(mask: str, hostmask: str) -> bool:
-    """ Case-insensitive match of an IRC mask (``*`` and ``?`` wildcards) against a hostmask. """
-    pattern = re.escape(mask.lower()).replace(r"\*", ".*").replace(r"\?", ".")
-    return re.fullmatch(pattern, hostmask.lower(), re.DOTALL) is not None
+    """
+    Case-insensitive match of an IRC mask (``*`` and ``?`` wildcards) against a hostmask.
+
+    Done by hand and not with a regex: masks are typed by users, and ``*a*a*a*a*b``
+    would make a regex backtrack for ages while it blocks the whole server.
+    Runs in O(len(mask) * len(hostmask)) at worst.
+    """
+    mask = mask.lower()
+    text = hostmask.lower()
+    m = t = 0
+    star = -1  # position of the last * of the mask
+    mark = 0   # where in the text that * is currently believed to end
+    while t < len(text):
+        if m < len(mask) and mask[m] == "*":
+            star, mark = m, t
+            m += 1
+        elif m < len(mask) and (mask[m] == "?" or mask[m] == text[t]):
+            m += 1
+            t += 1
+        elif star != -1:
+            m = star + 1
+            mark += 1
+            t = mark
+        else:
+            return False
+    while m < len(mask) and mask[m] == "*":
+        m += 1
+    return m == len(mask)
+
+_SECRET_RE = re.compile(
+    r"^(?P<source>:\S+ )?(?P<command>PASS|(?:PRIVMSG|NOTICE) NickServ :(?:IDENTIFY|LOGIN|REGISTER|GHOST))\b.*$",
+    re.IGNORECASE,
+)
+
+def redact_secrets(line: str | bytes) -> str:
+    """ Hide passwords of a raw IRC line (PASS, and what is sent to NickServ) so it can be logged. """
+    if isinstance(line, bytes):
+        line = line.decode(errors="replace")
+    return _SECRET_RE.sub(lambda m: f"{m.group('source') or ''}{m.group('command')} ***", line)
 
 async def shutdown() -> None:
     """Shut down the server."""
     servlocal: "ServLocal" = ellinetircd.servlocal.get()
-    for user in servlocal.users.values():
+    for user in list(servlocal.users.values()):
         await send_system_message(user, "Server is shutting down", error=True)
     os.kill(os.getpid(), signal.SIGINT)
     return

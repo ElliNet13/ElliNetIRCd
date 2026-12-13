@@ -378,7 +378,12 @@ class PluginBase:
         if not inspect.iscoroutinefunction(self.module.setup):
             logger.error(f"Plugin {self} does not have a coroutine setup() method.")
             return
-        await self.module.setup(context)
+        try:
+            await self.module.setup(context)
+        except Exception:
+            # Plugins run in the nurseries of the server and of the users: an
+            # exception would take them, and the connections, down with it.
+            logger.exception("Plugin %s crashed.", self)
 
 class LanguagePlugin(PluginBase):
     async def load(self, language_context: LanguageContext):
