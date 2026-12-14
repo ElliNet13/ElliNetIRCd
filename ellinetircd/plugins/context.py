@@ -62,14 +62,28 @@ class PluginContext:
 
     @overload
     def command(
-        self, name: str, handler: CommandHandler, *, min_params: int = ..., phases: frozenset[Phase] = ...,
-        oper_only: bool = ..., help: str = ..., override: bool = ...,
+        self,
+        name: str,
+        handler: CommandHandler,
+        *,
+        min_params: int = ...,
+        phases: frozenset[Phase] = ...,
+        oper_only: bool = ...,
+        help: str = ...,
+        override: bool = ...,
     ) -> CommandHandler: ...
 
     @overload
     def command(
-        self, name: str, handler: None = ..., *, min_params: int = ..., phases: frozenset[Phase] = ...,
-        oper_only: bool = ..., help: str = ..., override: bool = ...,
+        self,
+        name: str,
+        handler: None = ...,
+        *,
+        min_params: int = ...,
+        phases: frozenset[Phase] = ...,
+        oper_only: bool = ...,
+        help: str = ...,
+        override: bool = ...,
     ) -> Callable[[CommandHandler], CommandHandler]: ...
 
     def command(
@@ -80,7 +94,7 @@ class PluginContext:
         min_params: int = 0,
         phases: frozenset[Phase] = ACTIVE,
         oper_only: bool = False,
-        help: str = "",  # noqa: A002
+        help: str = "",
         override: bool = False,
     ) -> CommandHandler | Callable[[CommandHandler], CommandHandler]:
         """
@@ -107,9 +121,7 @@ class PluginContext:
 
     # -- events ----------------------------------------------------------------------------------
 
-    def on[E: Event](
-        self, event_type: type[E] | str, handler: Handler[E] | None = None, *, priority: int = 0
-    ) -> Any:
+    def on[E: Event](self, event_type: type[E] | str, handler: Handler[E] | None = None, *, priority: int = 0) -> Any:
         """
         Subscribe to an event (a class from ``ellinetircd.events`` or its name), also as a decorator::
 

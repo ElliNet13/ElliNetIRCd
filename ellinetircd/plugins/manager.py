@@ -72,7 +72,10 @@ class PluginManager:
                     await loaded.context._ready.wait()  # pyright: ignore[reportPrivateUsage]
 
         roots: list[Path] = []
-        for package in [loader.CORE_PACKAGE, *([loader.TEST_PACKAGE] if config.load_test_plugins or config.loglevel.upper() == "DEBUG" else [])]:
+        for package in [
+            loader.CORE_PACKAGE,
+            *([loader.TEST_PACKAGE] if config.load_test_plugins or config.loglevel.upper() == "DEBUG" else []),
+        ]:
             directory = loader.package_directory(package)
             if directory is not None:
                 roots.append(directory)
@@ -150,7 +153,9 @@ class PluginManager:
             with trio.move_on_after(START_TIMEOUT) as scope:
                 await other.context._ready.wait()  # pyright: ignore[reportPrivateUsage]
             if scope.cancelled_caught:
-                logger.warning("Plugin %s is still waiting for %s to be ready, starting anyway", loaded.plugin, other.plugin)
+                logger.warning(
+                    "Plugin %s is still waiting for %s to be ready, starting anyway", loaded.plugin, other.plugin
+                )
             if other.state == "failed":
                 self._fail(loaded, f"requires the plugin {dependency!r}, which failed")
                 return

@@ -44,8 +44,8 @@ class Plugin:
         name: str,
         module: Any,
         *,
-        id: str | None = None,  # noqa: A002
-        type: PluginType | None = None,  # noqa: A002
+        id: str | None = None,
+        type: PluginType | None = None,
         version: str = "0",
         depends: tuple[str, ...] = (),
         source: str = "",
