@@ -181,3 +181,11 @@ def test_default_config_in_a_read_only_folder_is_not_fatal(tmp_path) -> None:  #
     from ellinetircd.config import write_default_config
 
     assert not write_default_config(tmp_path / "missing-folder" / "ellinetircd.toml")
+
+
+def test_server_name_always_has_a_dot() -> None:
+    from ellinetircd.config import server_name
+
+    assert server_name("irc.example.org") == "irc.example.org"
+    assert server_name("ellinet13-pc") == "ellinet13-pc.local"
+    assert server_name("localhost") == "localhost.local"

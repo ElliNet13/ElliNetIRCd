@@ -23,7 +23,7 @@ from ellinetircd.capabilities import Capabilities
 from ellinetircd.channel import FLAG_MODES, Channel
 from ellinetircd.commands import builtin_commands
 from ellinetircd.commands.registry import CommandCall, CommandRegistry
-from ellinetircd.config import Config
+from ellinetircd.config import Config, server_name
 from ellinetircd.constants import IDENTIFY_HELP, MAX_MODES, MAX_TARGETS
 from ellinetircd.errors import Disconnect, IRCError
 from ellinetircd.events import (
@@ -69,7 +69,7 @@ class AuthResult:
 class Server:
     def __init__(self, config: Config, accounts: AccountStore | None = None) -> None:
         self.config = config
-        self.name = config.host
+        self.name = server_name(config.host)
         self.network = config.network
         self.created_at = datetime.now(UTC)
 
@@ -629,7 +629,7 @@ class Server:
             logger.info(
                 "ElliNetIRCd %s starting as %s on network %s (log level %s)",
                 ellinetircd.__version__,
-                cfg.host,
+                self.name,
                 cfg.network,
                 cfg.loglevel.upper(),
             )

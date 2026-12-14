@@ -36,7 +36,7 @@ config file the first start writes `ellinetircd.toml` with every option commente
 
 | Environment variable | Setting | Default |
 | --- | --- | --- |
-| `HOST` | `host`, the server name | the machine's hostname |
+| `HOST` | `host`, the server name. A name without a dot gets `.local` added: clients use the dot to tell a server from a person | the machine's hostname |
 | `NETWORK` | `network` | `ElliNetIRCd` |
 | `ADDR`, `PORT` | `addr`, `port` | every interface, `6667` |
 | `PASS` | `password`, server password | none |

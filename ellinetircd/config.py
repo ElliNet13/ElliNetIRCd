@@ -18,6 +18,15 @@ logger = logging.getLogger(__name__)
 DEFAULT_CONFIG_FILE = Path("ellinetircd.toml")
 
 
+def server_name(host: str) -> str:
+    """
+    The name the server uses for itself. IRC clients tell a server from a person by the dot in the name, so a
+    plain hostname such as ``my-pc`` would make the server's notices look like messages from a user called
+    ``my-pc`` and open a private window for them.
+    """
+    return host if "." in host else f"{host}.local"
+
+
 class ConfigError(Exception):
     """The configuration is invalid."""
 
