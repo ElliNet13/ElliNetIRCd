@@ -17,6 +17,7 @@ import trio
 import yaml
 
 import ellinetircd
+from ellinetircd import activity
 from ellinetircd.accounts import AccountStore
 from ellinetircd.capabilities import Capabilities
 from ellinetircd.channel import FLAG_MODES, Channel
@@ -78,6 +79,7 @@ class Server:
 
         self.commands: CommandRegistry = builtin_commands().copy()
         self.events = EventBus()
+        activity.attach(self)
         self.capabilities = Capabilities(self._announce_capability)
         self.accounts = accounts or AccountStore(config.accounts_db)
         self.plugins = PluginManager(self)
@@ -602,6 +604,13 @@ class Server:
         cfg = self.config
         async with trio.open_nursery() as nursery:
             self._nursery = nursery
+            logger.info(
+                "ElliNetIRCd %s starting as %s on network %s (log level %s)",
+                ellinetircd.__version__,
+                cfg.host,
+                cfg.network,
+                cfg.loglevel.upper(),
+            )
             plain = await trio.open_tcp_listeners(cfg.port, host=cfg.addr)
             self.ports = [listener.socket.getsockname()[1] for listener in plain]
             nursery.start_soon(functools.partial(trio.serve_listeners, self.handle_connection, plain))
@@ -618,7 +627,10 @@ class Server:
 
             await self.plugins.start(nursery)
             await self.events.emit(ServerStarted())
-            logger.info("Listening on port(s) %s%s", self.ports, f" and TLS {self.tls_ports}" if self.tls_ports else "")
+            where = cfg.addr or "all interfaces"
+            logger.info("Listening on %s, port(s) %s", where, ", ".join(map(str, self.ports)))
+            if self.tls_ports:
+                logger.info("Listening for TLS on port(s) %s", ", ".join(map(str, self.tls_ports)))
             self.notifier.ready()
             self.update_status()
             task_status.started(self.ports)

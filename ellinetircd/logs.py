@@ -33,10 +33,9 @@ class ColorFormatter(logging.Formatter):
 
 def setup_logging(level: str) -> None:
     handler = logging.StreamHandler(sys.stderr)
-    if sys.stderr.isatty():
-        handler.setFormatter(ColorFormatter("%(asctime)s [%(levelname)s] %(message)s"))
-    else:
-        handler.setFormatter(logging.Formatter("[%(levelname)s] %(message)s"))
+    fmt = "%(asctime)s [%(levelname)s] %(message)s"
+    formatter_class = ColorFormatter if sys.stderr.isatty() else logging.Formatter
+    handler.setFormatter(formatter_class(fmt, datefmt="%H:%M:%S"))
 
     root = logging.getLogger()
     root.handlers.clear()

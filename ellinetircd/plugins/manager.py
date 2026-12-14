@@ -184,8 +184,7 @@ class PluginManager:
                     return
                 if loaded.state == "starting":
                     loaded.state = "running"
-                context._ready.set()  # pyright: ignore[reportPrivateUsage]
-                logger.debug("Plugin %s is running", plugin)
+                context.ready()
                 await trio.sleep_forever()
 
     # -- stopping --------------------------------------------------------------------------------
@@ -210,6 +209,7 @@ class PluginManager:
                 await loaded.exited.wait()
         loaded.context.release()
         loaded.state = "stopped"
+        logger.info("Plugin %s stopped", loaded.plugin)
         loaded.finished.set()
         del self.loaded[plugin_id]
         return True

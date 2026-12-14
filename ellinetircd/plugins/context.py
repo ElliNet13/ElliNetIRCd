@@ -53,6 +53,8 @@ class PluginContext:
 
     def ready(self) -> None:
         """Tell plugins that depend on this one that it is set up (``setup`` returning does it too)."""
+        if not self._ready.is_set():
+            logger.info("Plugin %s started", self.plugin)
         self._ready.set()
 
     # -- commands --------------------------------------------------------------------------------

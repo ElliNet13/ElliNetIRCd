@@ -47,7 +47,7 @@ option. The server listens on all interfaces unless you set `addr`.
 | `MOTD_FILE`, `OPERS_FILE` | message of the day, operators | `motd.txt`, `opers.yaml` |
 | `PLUGIN_DIRS` | plugin folders, separated like `PATH` | `plugins` |
 | `TEST_PLUGINS` | load the example plugins | off |
-| `LOGLEVEL` | `DEBUG`, `INFO`, `WARNING`, ... | `WARNING` |
+| `LOGLEVEL` | `DEBUG`, `INFO`, `WARNING`, ... | `INFO` |
 | `CONFIG` | path of the TOML file | `ellinetircd.toml` |
 
 ### Operators

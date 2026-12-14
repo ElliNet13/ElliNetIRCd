@@ -61,7 +61,7 @@ class Config:
     load_test_plugins: bool = False
     plugins: dict[str, dict[str, Any]] = field(default_factory=dict)  # [plugins.<id>] tables
 
-    loglevel: str = "WARNING"
+    loglevel: str = "INFO"
 
     def validate(self) -> None:
         if (self.tls_port is not None) != (self.tls_cert is not None and self.tls_key is not None):
