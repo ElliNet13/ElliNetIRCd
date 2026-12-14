@@ -54,6 +54,9 @@ def read_until(sock: socket.socket, *needles: str, seconds: float = 20) -> str:
 
 def main() -> None:
     executable = Path(sys.argv[1]).resolve()
+    if not executable.is_file():
+        found = sorted(path.name for path in executable.parent.glob("*")) if executable.parent.is_dir() else []
+        raise SystemExit(f"{executable} does not exist. The folder contains: {found}")
     version = subprocess.run([str(executable), "--version"], capture_output=True, text=True, timeout=STARTUP_SECONDS)
     print(version.stdout.strip() or version.stderr.strip())
     if version.returncode != 0:

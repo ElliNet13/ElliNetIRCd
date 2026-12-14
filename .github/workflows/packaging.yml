@@ -28,6 +28,8 @@ jobs:
       uses: actions/setup-python@v7
       with:
         python-version: "3.14"
+        cache: pip
+        cache-dependency-path: pyproject.toml
 
     - name: Setup
       run: |
@@ -61,9 +63,11 @@ jobs:
         - name: Linux
           os: ubuntu-latest
           file: ellinetircd-linux-x86_64
+          nuitka_cache: ~/.cache/Nuitka
         - name: Windows
           os: windows-latest
           file: ellinetircd-windows-x86_64.exe
+          nuitka_cache: ~/AppData/Local/Nuitka
 
     defaults:
       run:
@@ -82,10 +86,21 @@ jobs:
       uses: actions/setup-python@v7
       with:
         python-version: "3.13"
+        cache: pip
+        cache-dependency-path: pyproject.toml
 
     - name: Install patchelf
       if: runner.os == 'Linux'
       run: sudo apt-get install -y patchelf
+
+    # Nuitka keeps what it downloads (the C compiler and ccache on Windows) and its compiler cache here.
+    # The key is new on every run so that the cache is saved again, and the newest earlier one is restored.
+    - name: Cache Nuitka
+      uses: actions/cache@v5
+      with:
+        path: ${{ matrix.nuitka_cache }}
+        key: nuitka-${{ runner.os }}-${{ github.run_id }}
+        restore-keys: nuitka-${{ runner.os }}-
 
     - name: Install
       run: |
@@ -102,6 +117,9 @@ jobs:
     - name: Build
       # The settings are the nuitka-project lines at the top of packaging/ellinetircd_exe.py
       run: python -m nuitka packaging/ellinetircd_exe.py $NUITKA_EXTRA
+
+    - name: Show what was built
+      run: ls -la build/nuitka
 
     - name: Smoke test
       run: python packaging/smoke_test.py "build/nuitka/${{ matrix.file }}"

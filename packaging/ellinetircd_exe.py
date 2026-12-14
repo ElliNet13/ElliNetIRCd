@@ -28,8 +28,8 @@ Build with ``python -m nuitka packaging/ellinetircd_exe.py`` from the repository
 #    nuitka-project: --file-description="ElliNetIRCd, an asynchronous IRC server"
 # nuitka-project-if: {OS} == "Linux":
 #    nuitka-project: --output-filename=ellinetircd-linux-x86_64
-# nuitka-project-else:
-#    nuitka-project: --output-filename=ellinetircd
+# nuitka-project-if: {OS} == "Darwin":
+#    nuitka-project: --output-filename=ellinetircd-macos
 
 from ellinetircd.__main__ import main
 
