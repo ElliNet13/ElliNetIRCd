@@ -97,7 +97,7 @@ jobs:
     # Nuitka keeps what it downloads (the C compiler and ccache on Windows) and its compiler cache here.
     # The key is new on every run so that the cache is saved again, and the newest earlier one is restored.
     - name: Cache Nuitka
-      uses: actions/cache@v5
+      uses: actions/cache@v6
       with:
         path: ${{ matrix.nuitka_cache }}
         key: nuitka-${{ runner.os }}-${{ github.run_id }}
