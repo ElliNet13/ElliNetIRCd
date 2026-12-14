@@ -1,1 +1,0 @@
-usermodes = set("orB") # Operator, Registered

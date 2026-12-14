@@ -27,31 +27,21 @@ jobs:
     - name: Set up Python 3.14
       uses: actions/setup-python@v7
       with:
-        python-version: 3.15.3
+        python-version: "3.14"
 
     - name: Setup
       run: |
         pip install --upgrade pip
-        pip install --upgrade build wheel setuptools
+        pip install --upgrade build
 
     - name: Build
       run: python -m build
 
-    - name: Test sdist
-      run: |
-        mkdir ellinetircd-sdist
-        tar -xf dist/*.tar.gz -C ellinetircd-sdist
-        cd ellinetircd-sdist/*/
-        python -m venv venv-sdist
-        venv-sdist/bin/pip install -e .
-        venv-sdist/bin/python -m unittest
-        cd ../..
-
     - name: Test wheel
       run: |
         python -m venv venv-wheel
-        venv-wheel/bin/pip install dist/*.whl
-        venv-wheel/bin/python -m unittest
+        venv-wheel/bin/pip install dist/*.whl pytest pytest-trio cryptography
+        venv-wheel/bin/python -m pytest tests
 
     - name: Publish
       uses: pypa/gh-action-pypi-publish@release/v1

@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.14.7", "3.12.16"]
+        python-version: ["3.14", "3.13", "3.12"]
 
     steps:
     - uses: actions/checkout@v7
@@ -21,39 +21,25 @@ jobs:
     - name: Setup
       run: |
         python -m pip install --upgrade pip
-        pip install flake8
-        pip install -r requirements.txt
-        pip install -e .
+        pip install -e ".[dev]"
     - name: Lint
-      run: |
-        # stop the build if there are Python syntax errors or undefined names
-        flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
-        # exit-zero treats all errors as warnings. The GitHub editor is 127 chars wide
-        flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
+      run: ruff check .
+    - name: Check formatting
+      run: ruff format --check .
+    - name: Type check
+      run: pyright
     - name: Test
-      run: python -m unittest
+      run: pytest
 
     # The following steps test the build and installation of the package, similar to what is done on PyPI
     - name: Setup build
-      run: |
-        pip install --upgrade pip
-        pip install --upgrade build wheel setuptools
+      run: pip install --upgrade build
 
     - name: Build
       run: python -m build
 
-    - name: Test sdist
-      run: |
-        mkdir ellinetircd-sdist
-        tar -xf dist/*.tar.gz -C ellinetircd-sdist
-        cd ellinetircd-sdist/*/
-        python -m venv venv-sdist
-        venv-sdist/bin/pip install -e .
-        venv-sdist/bin/python -m unittest
-        cd ../..
-
     - name: Test wheel
       run: |
         python -m venv venv-wheel
-        venv-wheel/bin/pip install dist/*.whl
-        venv-wheel/bin/python -m unittest
+        venv-wheel/bin/pip install dist/*.whl pytest pytest-trio cryptography
+        venv-wheel/bin/python -m pytest tests

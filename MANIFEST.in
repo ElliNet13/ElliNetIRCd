@@ -1,3 +1,0 @@
-include version.txt
-graft tests
-recursive-include ellinetircd *.lua *.test *.sql

@@ -1,34 +1,39 @@
-from ellinetircd.PluginAPI import PluginType, LanguageContext, Language, CommandContext
-from ellinetircd.utils import send_system_message
-import ellinetircd.plugins
-import logging
+"""Example: a language plugin. It teaches the server that ``.test`` files are plugins."""
 
-logger = logging.getLogger(__name__)
+from types import SimpleNamespace
+
+from ellinetircd.PluginAPI import CommandCall, Language, Plugin, PluginContext, PluginType
 
 PLUGIN_TYPE = PluginType.LANGUAGE
-PLUGIN_NAME = "LANGUAGE test plugin"
+PLUGIN_NAME = "Test language"
 PLUGIN_ID = "test_language"
 
-class TestCommandPlugin():
-    PLUGIN_TYPE = PluginType.LANGUAGE
-    PLUGIN_NAME = "LANGUAGE test plugin"
-    PLUGIN_ID = "test_language_command"
 
-    async def setup(self, context: CommandContext):
-        logger.info("Hello from the COMMAND test plugin from LANGUAGE test plugin!")
+class TestLanguage(Language):
+    __test__ = False
 
-        @context.command
-        async def LTEST(*args):
-            await send_system_message(context.user, f"LTEST command received with arguments: {args}")
+    def check(self, file_extension: str) -> bool:
+        return file_extension == ".test"
 
-async def setup(context: LanguageContext):
-    logger.info("Hello from the LANGUAGE test plugin!")
+    def create_plugin(self, code: str, filename: str = "No name") -> Plugin:
+        """The file's first line is the name of a command, its second the reply to give."""
+        command, reply = code.splitlines()[:2]
 
-    class TestLanguage(Language):
-        def check(self, file_extension: str) -> bool:
-            return file_extension == ".test"
+        def setup(context: PluginContext) -> None:
+            def handler(call: CommandCall) -> None:
+                call.user.notice(reply)
 
-        def create_plugin(self, code: str, filename: str = "No name") -> "ellinetircd.plugins.PluginBase":
-            return ellinetircd.plugins.CommandPlugin("Test command via test language", TestCommandPlugin())
+            context.command(command, handler)
 
+        module = SimpleNamespace(
+            __name__=filename,
+            PLUGIN_NAME=f"Test language: {command}",
+            PLUGIN_ID=f"test_language_{command}",
+            PLUGIN_TYPE=PluginType.COMMAND,
+            setup=setup,
+        )
+        return Plugin.from_module(module, source=filename)
+
+
+def setup(context: PluginContext) -> None:
     context.add_language(TestLanguage(context))

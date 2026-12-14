@@ -1,1 +1,0 @@
-# This folder is for the core NickServ plugin

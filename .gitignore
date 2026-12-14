@@ -150,3 +150,4 @@ plugins/
 accounts.db
 *.key
 *.enc
+/ellinetircd.toml

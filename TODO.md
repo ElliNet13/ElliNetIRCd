@@ -1,9 +1,13 @@
 # TODO List
 
-## Bug fixes (finish these before making a new stable release, add these in a PATCH release)
+## Bug fixes (add these in a PATCH release)
 
 
-## Features (only add these in a update to a MINOR release)
-- [x] Add kicking, banning, etc
-- [x] Add way to kick people stealing nickname `GHOST <nickname> <password>`
-- [x] Make a new state for NickServ not signed in
+## Features (only add these in a MINOR release)
+- [x] Kicking, banning, etc
+- [x] `GHOST <nickname> <password>` to take a stolen nickname back
+- [x] A state for users who have not signed in to a registered nickname
+- [x] IRCv3 (message tags, SASL, capabilities)
+- [ ] Channel registration and persistent channel operators
+- [ ] More SASL mechanisms (SCRAM)
+- [ ] Server linking
