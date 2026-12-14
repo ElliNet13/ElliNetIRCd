@@ -150,4 +150,4 @@ cython_debug/
 accounts.db
 *.key
 *.enc
-/ellinetircd.toml
+ellinetircd.toml
