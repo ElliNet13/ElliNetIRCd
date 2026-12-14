@@ -1,230 +1,339 @@
-import unittest
+from __future__ import annotations
 
-from ellinetircd.states import *
-from ellinetircd.utils import mask_matches, normalize_mask
-from .common import AsyncTestCase, TestIRC, waitfor
-
-
-class TestMasks(unittest.TestCase):
-    def test_normalize_mask(self) -> None:
-        self.assertEqual(normalize_mask("bob"), "bob!*@*")
-        self.assertEqual(normalize_mask("bob!~bob"), "bob!~bob@*")
-        self.assertEqual(normalize_mask("*@1.2.3.4"), "*!*@1.2.3.4")
-        self.assertEqual(normalize_mask("bob!~bob@1.2.3.4"), "bob!~bob@1.2.3.4")
-
-    def test_mask_matches(self) -> None:
-        self.assertTrue(mask_matches("*!*@*", "bob!~bob@::1"))
-        self.assertTrue(mask_matches("BOB!*@*", "bob!~bob@::1"))
-        self.assertTrue(mask_matches("b?b!*@::1", "bob!~bob@::1"))
-        self.assertTrue(mask_matches("*!~bob@*", "bob!~bob@::1"))
-        self.assertFalse(mask_matches("bob!*@*", "bobby!~bobby@::1"))
-        self.assertFalse(mask_matches("*!*@10.0.0.*", "bob!~bob@::1"))
-        # regex characters in a mask are plain characters
-        self.assertFalse(mask_matches("b.b!*@*", "bob!~bob@::1"))
+from ellinetircd.protocol.message import Message
+from tests.conftest import Client, Connect
 
 
-class TestKick(AsyncTestCase, TestIRC):
-    async def atest_kick(self, nursery) -> None:
-        await self.start_server(nursery)
-
-        bob = await self.connect_user()
-        await self.register(bob, 'kickbob')
-        eve = await self.connect_user()
-        await self.register(eve, 'kickeve')
-        liz = await self.connect_user()
-        await self.register(liz, 'kickliz')
-
-        await bob.usend('JOIN #kick')
-        await bob.urecv()
-        await eve.usend('JOIN #kick')
-        await eve.urecv()
-        await bob.urecv()
-
-        # The creator of the channel is operator, and NAMES says so
-        await bob.usend('NAMES #kick')
-        self.assertIn(':@kickbob kickeve\r\n', await bob.urecv())
-
-        # Only operators can kick
-        await eve.usend('KICK #kick kickbob :mutiny')
-        self.assertEqual(await eve.urecv(), ":ip6-localhost 482 kickeve #kick :You're not channel operator\r\n")
-        await liz.usend('KICK #kick kickbob')
-        self.assertEqual(await liz.urecv(), ":ip6-localhost 442 #kick :You're not on that channel\r\n")
-        await bob.usend('KICK #nowhere kickeve')
-        self.assertEqual(await bob.urecv(), ":ip6-localhost 403 #nowhere :No such channel\r\n")
-        await bob.usend('KICK #kick kickliz')
-        self.assertEqual(await bob.urecv(), ":ip6-localhost 441 kickbob kickliz #kick :They aren't on that channel\r\n")
-
-        # Everyone, including the victim, sees the kick
-        await bob.usend('KICK #kick kickeve :Be nice')
-        line = ':kickbob!~kickbob@::1 KICK #kick kickeve :Be nice\r\n'
-        self.assertEqual(await bob.urecv(), line)
-        self.assertEqual(await eve.urecv(), line)
-
-        chan = self._servlocal.channels['#kick']
-        self.assertNotIn(eve, chan.users)
-        self.assertNotIn(chan, eve.channels)
-
-        # ...and cannot talk to the channel anymore
-        await eve.usend('PRIVMSG #kick :I am still here')
-        self.assertEqual(await eve.urecv(), ":ip6-localhost 404 kickeve #kick :Cannot send to channel\r\n")
-        self.assertEqual(await bob.urecv(), "")
-
-        # The reason defaults to the nick of the operator
-        await eve.usend('JOIN #kick')
-        await eve.urecv()
-        await bob.urecv()
-        await bob.usend('KICK #kick kickeve')
-        self.assertEqual(await bob.urecv(), ':kickbob!~kickbob@::1 KICK #kick kickeve :kickbob\r\n')
-        await eve.urecv()
-
-        # An empty channel is dropped
-        await bob.usend('KICK #kick kickbob')
-        await bob.urecv()
-        self.assertTrue(await waitfor(lambda: '#kick' not in self._servlocal.channels))
-
-    async def atest_irc_operator_can_kick(self, nursery) -> None:
-        await self.start_server(nursery)
-
-        bob = await self.connect_user()
-        await self.register(bob, 'kopbob')
-        eve = await self.connect_user()
-        await self.register(eve, 'kopeve')
-        await bob.usend('JOIN #kop')
-        await bob.urecv()
-
-        # Not on the channel, not an operator of it, but an IRC operator
-        eve.modes.add('o')
-        await eve.usend('KICK #kop kopbob :server rules')
-        self.assertEqual(await eve.urecv(), '')  # eve is not on the channel to see it
-        self.assertEqual(await bob.urecv(), ':kopeve!~kopeve@::1 KICK #kop kopbob :server rules\r\n')
-
-    async def atest_leaving_drops_operator(self, nursery) -> None:
-        await self.start_server(nursery)
-
-        bob = await self.connect_user()
-        await self.register(bob, 'leavebob')
-        eve = await self.connect_user()
-        await self.register(eve, 'leaveeve')
-
-        await bob.usend('JOIN #leave')
-        await bob.usend('PART #leave')
-        await waitfor(lambda: '#leave' not in self._servlocal.channels)
-        await eve.usend('JOIN #leave')
-        await eve.urecv()
-
-        # A new channel with a new operator, bob does not keep his status
-        await bob.urecv()
-        await bob.usend('JOIN #leave')
-        await bob.urecv()
-        await eve.urecv()
-        await bob.usend('KICK #leave leaveeve')
-        self.assertIn('482', await bob.urecv())
+async def two(connect: Connect, caps: str = "") -> tuple[Client, Client]:
+    alice = await connect("alice", caps)
+    bob = await connect("bob", caps)
+    return alice, bob
 
 
-class TestBans(AsyncTestCase, TestIRC):
-    async def atest_ban(self, nursery) -> None:
-        await self.start_server(nursery)
+def names_of(messages: list[Message]) -> list[str]:
+    return [name for m in messages if m.command == "353" for name in m.params[-1].split()]
 
-        bob = await self.connect_user()
-        await self.register(bob, 'banbob')
-        eve = await self.connect_user()
-        await self.register(eve, 'baneve')
 
-        await bob.usend('JOIN #ban')
-        await bob.urecv()
+async def test_join_creates_channel_with_op(connect: Connect) -> None:
+    alice = await connect("alice")
+    await alice.send("JOIN #room")
+    messages = await alice.until("366")
+    assert messages[0].command == "JOIN" and messages[0].source is not None
+    assert names_of(messages) == ["@alice"]
 
-        # Only operators can ban
-        await eve.usend('MODE #ban +b banbob')
-        self.assertEqual(await eve.urecv(), ":ip6-localhost 482 baneve #ban :You're not channel operator\r\n")
 
-        # A bare nick is a nick!*@* mask, everyone on the channel hears of it
-        await bob.usend('MODE #ban +b baneve')
-        self.assertEqual(await bob.urecv(), ':banbob!~banbob@::1 MODE #ban +b baneve!*@*\r\n')
+async def test_join_and_message(connect: Connect) -> None:
+    alice, bob = await two(connect)
+    await alice.send("JOIN #room")
+    await alice.until("366")
+    await bob.send("JOIN #room")
+    messages = await bob.until("366")
+    assert sorted(names_of(messages)) == ["@alice", "bob"]
+    assert (await alice.expect("JOIN")).source.startswith("bob!")  # type: ignore[union-attr]
 
-        # The ban list
-        await bob.usend('MODE #ban b')
-        reply = await bob.urecv()
-        self.assertRegex(reply, r'^:ip6-localhost 367 banbob #ban baneve!\*@\* banbob!~banbob@::1 \d+\r\n')
-        self.assertTrue(reply.endswith(':ip6-localhost 368 banbob #ban :End of channel ban list\r\n'))
+    await alice.send("PRIVMSG #room :hi bob")
+    message = await bob.expect("PRIVMSG")
+    assert message.params == ("#room", "hi bob")
+    assert not await alice.drain()  # no echo without echo-message
 
-        # A banned user cannot join
-        await eve.usend('JOIN #ban')
-        self.assertEqual(await eve.urecv(), ":ip6-localhost 474 baneve #ban :Cannot join channel (+b)\r\n")
-        self.assertNotIn(eve, self._servlocal.channels['#ban'].users)
-        self.assertEqual(await bob.urecv(), '')
 
-        # Even under another nick, a hostmask ban catches them
-        await bob.usend('MODE #ban +b *!*@*')
-        await bob.urecv()
-        eve2 = await self.connect_user()
-        await self.register(eve2, 'baneve2')
-        await eve2.usend('JOIN #ban')
-        self.assertIn('474', await eve2.urecv())
-        await bob.usend('MODE #ban -b *!*@*')
-        await bob.urecv()
+async def test_channel_names_are_case_insensitive(connect: Connect) -> None:
+    alice, bob = await two(connect)
+    await alice.send("JOIN #Room")
+    await alice.until("366")
+    await bob.send("JOIN #rOOm")
+    messages = await bob.until("366")
+    assert len(names_of(messages)) == 2
+    await alice.send("PRIVMSG #ROOM :x")
+    await bob.expect("PRIVMSG")
 
-        # Unbanning lets them in
-        await bob.usend('MODE #ban -b baneve')
-        self.assertEqual(await bob.urecv(), ':banbob!~banbob@::1 MODE #ban -b baneve!*@*\r\n')
-        await eve.usend('JOIN #ban')
-        self.assertIn(':baneve!~baneve@::1 JOIN #ban\r\n', await eve.urecv())
 
-    async def atest_ban_wildcards_and_unknown_modes(self, nursery) -> None:
-        await self.start_server(nursery)
+async def test_part_and_empty_channel_is_removed(connect: Connect, server) -> None:  # type: ignore[no-untyped-def]
+    alice = await connect("alice")
+    await alice.send("JOIN #room")
+    await alice.until("366")
+    await alice.send("PART #room :later")
+    part = await alice.expect("PART")
+    assert part.params == ("#room", "later")
+    assert server.find_channel("#room") is None
+    await alice.send("PART #room")
+    await alice.expect("403")
+    await alice.send("JOIN #other")
+    await alice.until("366")
+    await alice.send("PART #room")
+    await alice.expect("403")
 
-        bob = await self.connect_user()
-        await self.register(bob, 'wildbob')
-        eve = await self.connect_user()
-        await self.register(eve, 'wildeve')
 
-        await bob.usend('JOIN #wild')
-        await bob.urecv()
+async def test_topic(connect: Connect) -> None:
+    alice, bob = await two(connect)
+    await alice.send("JOIN #room")
+    await bob.send("JOIN #room")
+    await alice.drain()
+    await bob.drain()
 
-        await bob.usend('MODE #wild +b wild*!*@*')
-        await bob.urecv()
-        await eve.usend('JOIN #wild')
-        self.assertIn('474', await eve.urecv())
+    await alice.send("TOPIC #room")
+    assert (await alice.expect("331")).params[-1] == "No topic is set"
+    await bob.send("TOPIC #room :bob tries")
+    assert (await bob.expect("482")).params[1] == "#room"
 
-        await bob.usend('MODE #wild +z')
-        self.assertEqual(await bob.urecv(), ':ip6-localhost 472 wildbob z :is unknown mode char to me\r\n')
-        await bob.usend('MODE #wild +o')
-        self.assertEqual(await bob.urecv(), ':ip6-localhost 461 MODE :Not enough parameters\r\n')
+    await alice.send("TOPIC #room :Welcome")
+    assert (await bob.expect("TOPIC")).params == ("#room", "Welcome")
+    await bob.send("JOIN #room")
+    await bob.send("TOPIC #room")
+    assert (await bob.expect("332")).params[-1] == "Welcome"
+    assert (await bob.expect("333")).params[1] == "#room"
 
-    async def atest_operators(self, nursery) -> None:
-        await self.start_server(nursery)
+    await alice.send("MODE #room -t")
+    await alice.drain()
+    await bob.send("TOPIC #room :open now")
+    assert (await alice.expect("TOPIC")).params[-1] == "open now"
 
-        bob = await self.connect_user()
-        await self.register(bob, 'opbob')
-        eve = await self.connect_user()
-        await self.register(eve, 'opeve')
-        liz = await self.connect_user()
-        await self.register(liz, 'opliz')
 
-        await bob.usend('JOIN #ops')
-        await bob.urecv()
-        await eve.usend('JOIN #ops')
-        await eve.urecv()
-        await bob.urecv()
+async def test_no_external_messages_and_moderated(connect: Connect) -> None:
+    alice, bob = await two(connect)
+    await alice.send("JOIN #room")
+    await alice.until("366")
+    await bob.send("PRIVMSG #room :hello")
+    assert (await bob.expect("404")).params[1] == "#room"
 
-        # Giving @ to somebody who is not there, or does not exist
-        await bob.usend('MODE #ops +o opliz')
-        self.assertEqual(await bob.urecv(), ":ip6-localhost 441 opbob opliz #ops :They aren't on that channel\r\n")
-        await bob.usend('MODE #ops +o nobody')
-        self.assertEqual(await bob.urecv(), ":ip6-localhost 401 nobody :No such nick/channel\r\n")
+    await bob.send("JOIN #room")
+    await bob.until("366")
+    await alice.send("MODE #room +m")
+    await alice.drain()
+    await bob.drain()
+    await bob.send("PRIVMSG #room :muted")
+    await bob.expect("404")
+    await alice.send("MODE #room +v bob")
+    await bob.expect("MODE")
+    await bob.send("PRIVMSG #room :voiced")
+    assert (await alice.expect("PRIVMSG")).params[-1] == "voiced"
 
-        # Eve becomes an operator, can kick and ban
-        await bob.usend('MODE #ops +o opeve')
-        line = ':opbob!~opbob@::1 MODE #ops +o opeve\r\n'
-        self.assertEqual(await bob.urecv(), line)
-        self.assertEqual(await eve.urecv(), line)
-        await bob.usend('NAMES #ops')
-        self.assertIn(':@opbob @opeve\r\n', await bob.urecv())
 
-        await eve.usend('MODE #ops +ob-o opliz somebody opbob')
-        self.assertEqual(await eve.urecv(), ":ip6-localhost 441 opeve opliz #ops :They aren't on that channel\r\n"
-                                           ':opeve!~opeve@::1 MODE #ops +b-o somebody!*@* opbob\r\n')
-        await bob.urecv()
+async def test_mode_query_and_changes(connect: Connect) -> None:
+    alice, bob = await two(connect)
+    await alice.send("JOIN #room")
+    await alice.until("366")
+    await alice.send("MODE #room")
+    mode = await alice.expect("324")
+    assert mode.params[1:] == ("#room", "+nt")
+    await alice.expect("329")
 
-        # Bob lost it
-        await bob.usend('MODE #ops +b whoever')
-        self.assertIn('482', await bob.urecv())
+    await alice.send("MODE #room +ikl secret 5")
+    changed = await alice.expect("MODE")
+    assert changed.params == ("#room", "+ikl", "secret", "5")
+    await alice.send("MODE #room")
+    assert (await alice.expect("324")).params[1:] == ("#room", "+intkl", "secret", "5")
+
+    await bob.send("MODE #room +m")
+    await bob.expect("482")
+    await bob.send("MODE #room +z")
+    await bob.expect("472")
+
+
+async def test_key_limit_invite_only(connect: Connect) -> None:
+    alice, bob = await two(connect)
+    await alice.send("JOIN #room")
+    await alice.until("366")
+    await alice.send("MODE #room +k secret")
+    await bob.send("JOIN #room")
+    await bob.expect("475")
+    await bob.send("JOIN #room wrong")
+    await bob.expect("475")
+    await bob.send("JOIN #room secret")
+    await bob.until("366")
+    await bob.send("PART #room")
+    await bob.expect("PART")
+
+    await alice.send("MODE #room -k+l secret 1")
+    await bob.send("JOIN #room")
+    await bob.expect("471")
+    await alice.send("MODE #room -l+i")
+    await bob.send("JOIN #room")
+    await bob.expect("473")
+    await alice.send("INVITE bob #room")
+    assert (await alice.expect("341")).params[1:3] == ("bob", "#room")
+    invite = await bob.expect("INVITE")
+    assert invite.params == ("bob", "#room")
+    await bob.send("JOIN #room")
+    await bob.until("366")
+
+
+async def test_ban_and_kick(connect: Connect) -> None:
+    alice, bob = await two(connect)
+    await alice.send("JOIN #room")
+    await bob.send("JOIN #room")
+    await alice.drain()
+    await bob.drain()
+
+    await bob.send("KICK #room alice")
+    await bob.expect("482")
+
+    await alice.send("MODE #room +b bob")
+    assert (await alice.expect("MODE")).params == ("#room", "+b", "bob!*@*")
+    await alice.send("MODE #room b")
+    ban = await alice.expect("367")
+    assert ban.params[2] == "bob!*@*"
+    await alice.expect("368")
+
+    await alice.send("KICK #room bob :out")
+    kick = await bob.expect("KICK")
+    assert kick.params == ("#room", "bob", "out")
+    await bob.send("JOIN #room")
+    await bob.expect("474")
+
+    await alice.send("MODE #room -b bob!*@*")
+    await bob.send("JOIN #room")
+    await bob.until("366")
+
+
+async def test_kick_errors(connect: Connect) -> None:
+    alice, bob = await two(connect)
+    await alice.send("KICK #nope bob")
+    await alice.expect("403")
+    await alice.send("JOIN #room")
+    await alice.until("366")
+    await alice.send("KICK #room bob")
+    assert (await alice.expect("441")).params[1:3] == ("bob", "#room")
+    await bob.send("KICK #room alice")
+    await bob.expect("442")
+
+
+async def test_oper_option_op_and_deop(connect: Connect) -> None:
+    alice, bob = await two(connect)
+    await alice.send("JOIN #room")
+    await bob.send("JOIN #room")
+    await alice.drain()
+    await bob.drain()
+    await alice.send("MODE #room +o bob")
+    assert (await bob.expect("MODE")).params == ("#room", "+o", "bob")
+    await alice.drain()
+    await bob.send("MODE #room -o alice")
+    assert (await alice.expect("MODE")).params == ("#room", "-o", "alice")
+    await bob.send("MODE #room +o ghost")
+    await bob.expect("401")
+
+
+async def test_list_hides_secret_channels(connect: Connect) -> None:
+    alice, bob = await two(connect)
+    await alice.send("JOIN #public")
+    await alice.send("JOIN #hidden")
+    await alice.drain()
+    await alice.send("MODE #hidden +s")
+    await alice.send("TOPIC #public :a topic")
+    await alice.drain()
+    await bob.send("LIST")
+    messages = await bob.until("323")
+    assert [m.params[1] for m in messages if m.command == "322"] == ["#public"]
+    await alice.send("LIST")
+    messages = await alice.until("323")
+    assert sorted(m.params[1] for m in messages if m.command == "322") == ["#hidden", "#public"]
+    await bob.send("NAMES #hidden")
+    await bob.expect("366")
+    await bob.send("TOPIC #hidden")
+    await bob.expect("403")
+
+
+async def test_invisible_users_in_who(connect: Connect) -> None:
+    alice, bob = await two(connect)
+    await alice.send("MODE alice +i")
+    await alice.expect("MODE")
+    await bob.send("WHO *")
+    visible = [m.params[5] for m in (await bob.until("315")) if m.command == "352"]
+    assert "bob" in visible and "alice" not in visible
+    await bob.send("WHO alice")
+    assert not [m for m in (await bob.until("315")) if m.command == "352"]
+
+
+async def test_who_and_whois(connect: Connect) -> None:
+    alice, bob = await two(connect)
+    await alice.send("JOIN #room")
+    await bob.send("JOIN #room")
+    await alice.drain()
+    await bob.drain()
+    await bob.send("WHO #room")
+    rows = [m for m in await bob.until("315") if m.command == "352"]
+    assert [(m.params[5], m.params[6]) for m in rows] == [("alice", "H@"), ("bob", "H")]
+
+    await bob.send("WHOIS alice")
+    messages = await bob.until("318")
+    by = {m.command: m for m in messages}
+    assert by["311"].params[1:3] == ("alice", "~alice")
+    assert by["319"].params[-1] == "@#room"
+    assert "330" not in by
+    await bob.send("WHOIS nobody")
+    await bob.expect("401")
+
+
+async def test_away_and_privmsg_reply(connect: Connect) -> None:
+    alice, bob = await two(connect)
+    await alice.send("AWAY :gone fishing")
+    await alice.expect("306")
+    await bob.send("PRIVMSG alice :hello")
+    assert (await bob.expect("301")).params[-1] == "gone fishing"
+    await alice.expect("PRIVMSG")
+    await alice.send("AWAY")
+    await alice.expect("305")
+
+
+async def test_privmsg_errors(connect: Connect) -> None:
+    alice = await connect("alice")
+    await alice.send("PRIVMSG")
+    await alice.expect("411")
+    await alice.send("PRIVMSG alice")
+    await alice.expect("412")
+    await alice.send("PRIVMSG ghost :hi")
+    await alice.expect("401")
+    await alice.send("PRIVMSG #nope :hi")
+    await alice.expect("403")
+    await alice.send("PRIVMSG a,b,c,d,e :hi")
+    await alice.expect("407")
+    await alice.send("NOTICE ghost :hi")
+    await alice.send("PING x")
+    assert (await alice.until("PONG"))[0].command == "PONG"  # no error for the notice
+
+
+async def test_statusmsg(connect: Connect) -> None:
+    alice, bob = await two(connect)
+    carol = await connect("carol")
+    for client in (alice, bob, carol):
+        await client.send("JOIN #room")
+    await alice.send("MODE #room +v bob")
+    for client in (alice, bob, carol):
+        await client.drain()
+    await alice.send("PRIVMSG @#room :ops only")
+    await alice.send("PRIVMSG +#room :voiced and up")
+    await alice.send("PRIVMSG #room :everyone")
+    assert [m.params[-1] for m in await bob.drain() if m.command == "PRIVMSG"] == ["voiced and up", "everyone"]
+    assert [m.params[-1] for m in await carol.drain() if m.command == "PRIVMSG"] == ["everyone"]
+
+
+async def test_nick_change_is_broadcast(connect: Connect) -> None:
+    alice, bob = await two(connect)
+    await alice.send("JOIN #room")
+    await bob.send("JOIN #room")
+    await alice.drain()
+    await bob.drain()
+    await alice.send("NICK alice2")
+    assert (await bob.expect("NICK")).params == ("alice2",)
+    assert (await alice.expect("NICK")).params == ("alice2",)
+    await bob.send("PRIVMSG alice2 :hi")
+    await alice.expect("PRIVMSG")
+    await bob.send("PRIVMSG alice :hi")
+    await bob.expect("401")
+
+
+async def test_user_modes(connect: Connect) -> None:
+    alice, _bob = await two(connect)
+    await alice.send("MODE alice")
+    assert (await alice.expect("221")).params[1] == "+"
+    await alice.send("MODE alice +o")
+    await alice.send("MODE alice +i")
+    assert (await alice.expect("MODE")).params == ("alice", "+i")
+    await alice.send("MODE alice +r")
+    await alice.send("MODE alice +B")
+    await alice.send("MODE alice +x")
+    await alice.expect("501")
+    await alice.send("MODE bob +i")
+    await alice.expect("502")
+    await alice.send("MODE alice")
+    assert (await alice.expect("221")).params[1] == "+i"

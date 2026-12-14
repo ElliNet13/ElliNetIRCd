@@ -1,95 +1,82 @@
-from ellinetircd.encryption import open_encrypted, generate_password
-from importlib.resources import files
-from argon2 import PasswordHasher
-from argon2.exceptions import VerificationError, InvalidHashError
-from typing import Optional
-from pathlib import Path
+"""NickServ accounts, stored in SQLite with Argon2 password hashes."""
+
+from __future__ import annotations
+
 import logging
 import sqlite3
+import threading
 import time
+from pathlib import Path
 
-logger = logging.getLogger("ellinetircd.encryption")
+import trio
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
 
-DATABASE_PATH = Path("accounts.db")
-password_hasher = PasswordHasher()
+from ellinetircd.sqlfile import load_queries
 
-class UserNotFoundError(Exception):
-    """Raised when a requested user does not exist."""
+logger = logging.getLogger(__name__)
 
-class UserAlreadyExistsError(Exception):
-    """Raised when a operation is attempted on a user that already exists that requires the user to not exist."""
 
-def get_connection():
-    conn = sqlite3.connect(DATABASE_PATH)
-    conn.autocommit = True
-    conn.cursor().execute(files("ellinetircd")
-    .joinpath("sql", "accounts.sql")
-    .read_text(encoding="utf-8"))
-    return conn
+class AccountExistsError(Exception):
+    """An account with that name already exists."""
 
-def hash_password(password: str) -> str:
-    """ Slow on purpose, call it with trio.to_thread.run_sync() so the server keeps running meanwhile. """
-    return password_hasher.hash(password)
 
-def verify_hash(password_hash: str, password: str) -> bool:
-    """ Whether ``password`` gives ``password_hash``. Slow on purpose too. """
-    try:
-        return password_hasher.verify(password_hash, password)
-    except (VerificationError, InvalidHashError):
-        return False
-
-def add_user(
-    cur: sqlite3.Cursor,
-    name: str,
-    password: str,
-    email: Optional[str] = None,
-    *,
-    password_hash: Optional[str] = None,
-):
-    """ Create an account. Give ``password_hash`` (see :func:`hash_password`) if it was hashed already. """
-    if does_user_exist(cur, name):
-        raise UserAlreadyExistsError
-    cur.execute(
-        "INSERT INTO accounts (name, password_hash, email, registered_at) VALUES (?, ?, ?, ?)",
-        (name, password_hash or hash_password(password), email, int(time.time()))
-    )
-
-def does_user_exist(cur: sqlite3.Cursor, name: str) -> bool:
-    cur.execute("SELECT 1 FROM accounts WHERE name = ?", (name,))
-    return cur.fetchone() is not None
-
-def get_password_hash(cur: sqlite3.Cursor, name: str) -> Optional[str]:
-    cur.execute("SELECT password_hash FROM accounts WHERE name = ?", (name,))
-    fetch = cur.fetchone()
-    if fetch is None:
-        return None
-    return fetch[0]
-
-def verify_password(cur: sqlite3.Cursor, name: str, password: str) -> bool:
+class AccountStore:
     """
-    Whether ``password`` is the password of account ``name``.
-
-    Raises :class:`UserNotFoundError` if there is no such account. A wrong
-    password returns False (argon2 raises on a mismatch, which is not
-    something callers should have to catch).
+    All the database work happens in worker threads (hashing is slow on purpose and
+    SQLite blocks), so the server keeps serving the other connections meanwhile.
     """
-    password_hash = get_password_hash(cur, name)
-    if password_hash is None:
-        raise UserNotFoundError
-    return verify_hash(password_hash, password)
 
-def add_bot_user(cur: sqlite3.Cursor, bot_nick: str):
-    if not does_user_exist(cur, bot_nick):
-        logger.debug("Adding bot user %s", bot_nick)
-        # Check if bot password exists
-        with open_encrypted("bot_password.enc", "r+", encoding="utf-8") as f:
-            password = f.read()
-            assert isinstance(password, str)
-            if password == "":
-                logger.info("Generating bot password")
-                password = generate_password()
-                f.seek(0)
-                f.write(password)
-                f.truncate()
-        add_user(cur, bot_nick, password)
-        logger.debug("Added bot user %s", bot_nick)
+    def __init__(self, path: Path) -> None:
+        self._queries = load_queries("sql", "accounts.sql")
+        self._hasher = PasswordHasher()
+        self._lock = threading.Lock()
+        self._db = sqlite3.connect(path, check_same_thread=False, autocommit=True)
+        self._db.execute(self._queries["schema"])
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+    # -- synchronous parts, run in threads ---------------------------------------------------
+
+    def _exists(self, name: str) -> bool:
+        with self._lock:
+            return self._db.execute(self._queries["exists"], (name,)).fetchone() is not None
+
+    def _add(self, name: str, password: str, email: str | None) -> str:
+        password_hash = self._hasher.hash(password)
+        with self._lock:
+            try:
+                self._db.execute(self._queries["add"], (name, password_hash, email, int(time.time())))
+            except sqlite3.IntegrityError as exc:
+                raise AccountExistsError(name) from exc
+        return name
+
+    def _verify(self, name: str, password: str) -> str | None:
+        with self._lock:
+            row = self._db.execute(self._queries["get"], (name,)).fetchone()
+        if row is None:
+            return None
+        canonical, password_hash = row
+        try:
+            self._hasher.verify(password_hash, password)
+        except (VerificationError, InvalidHashError):
+            return None
+        if self._hasher.check_needs_rehash(password_hash):
+            with self._lock:
+                self._db.execute(self._queries["set_hash"], (self._hasher.hash(password), canonical))
+        return canonical
+
+    # -- asynchronous API ----------------------------------------------------------------------
+
+    async def exists(self, name: str) -> bool:
+        return await trio.to_thread.run_sync(self._exists, name)
+
+    async def register(self, name: str, password: str, email: str | None = None) -> str:
+        """Create an account, raises :class:`AccountExistsError` if the name is taken."""
+        return await trio.to_thread.run_sync(self._add, name, password, email)
+
+    async def verify(self, name: str, password: str) -> str | None:
+        """The canonical name of the account if ``password`` is its password, else ``None``."""
+        return await trio.to_thread.run_sync(self._verify, name, password)

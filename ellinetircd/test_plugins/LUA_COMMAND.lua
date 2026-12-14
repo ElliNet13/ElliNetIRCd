@@ -1,16 +1,9 @@
+PLUGIN_NAME = "Lua test command"
+PLUGIN_ID = "test_lua_command"
 PLUGIN_TYPE = Enum.PluginType.COMMAND
-PLUGIN_NAME = "Lua COMMAND test plugin"
-PLUGIN_ID = "LUA_COMMAND"
 
 function setup(context)
-    logger.info("Hello from the COMMAND test plugin!")
-
-    context.command("LUATEST", function(...)
-        local arguments = {...}
-
-        send_system_message(
-            context.user,
-            "TEST command received with arguments: " .. table.concat(arguments, ", ")
-        )
+    context:command("LUATEST", function(call)
+        call.user:notice("Lua works! You sent " .. call.count .. " parameter(s).")
     end)
 end

@@ -1,6 +1,83 @@
 [build-system]
-requires = [
-  "setuptools",
-  "wheel",
-]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
+
+[project]
+name = "ellinetircd"
+dynamic = ["version"]
+description = "ElliNetIRCd - an asynchronous IRC server"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [{ name = "ElliNet13", email = "ellinetircd@ellinet13.com" }]
+requires-python = ">=3.12"
+dependencies = [
+    "trio>=0.35",
+    "argon2-cffi>=25.1",
+    "pyyaml>=6.0.3",
+    "lupa>=2.8",
+]
+classifiers = [
+    "Environment :: No Input/Output (Daemon)",
+    "Framework :: AsyncIO",
+    "Framework :: Trio",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Communications :: Chat :: Internet Relay Chat",
+    "Typing :: Typed",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9",
+    "pytest-trio>=0.8",
+    "pyright>=1.1.400",
+    "ruff>=0.12",
+    "cryptography>=45",  # the tests make a throwaway TLS certificate
+]
+
+[project.scripts]
+ellinetircd = "ellinetircd.__main__:main"
+
+[project.urls]
+Wiki = "https://github.com/ElliNet13/ElliNetIRCd/wiki"
+Issues = "https://github.com/ElliNet13/ElliNetIRCd/issues"
+Source = "https://github.com/ElliNet13/ElliNetIRCd"
+
+[tool.setuptools.dynamic]
+version = { file = "version.txt" }
+
+[tool.setuptools.packages.find]
+include = ["ellinetircd", "ellinetircd.*"]
+
+[tool.setuptools.package-data]
+ellinetircd = ["py.typed", "sql/*.sql"]
+"ellinetircd.test_plugins" = ["*.lua", "*.test"]
+"ellinetircd.core_plugins" = ["*.lua"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+trio_mode = true
+filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]
+
+[tool.pyright]
+include = ["ellinetircd", "tests"]
+pythonVersion = "3.12"
+typeCheckingMode = "strict"
+reportMissingTypeStubs = false
+reportUnknownMemberType = false
+reportUnknownVariableType = false
+reportUnknownArgumentType = false
+reportUnknownParameterType = false
+reportUnknownLambdaType = false
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ASYNC", "PT"]
+ignore = ["E501", "RUF012", "SIM105", "PT018"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["ASYNC109"]

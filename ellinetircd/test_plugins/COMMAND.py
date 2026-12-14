@@ -1,16 +1,13 @@
-from ellinetircd.PluginAPI import CommandContext, PluginType
-from ellinetircd.utils import send_system_message
-import logging
+"""Example: a command plugin. Loaded when the log level is DEBUG or test_plugins is on."""
 
-logger = logging.getLogger(__name__)
+from ellinetircd.PluginAPI import CommandCall, PluginContext, PluginType
 
 PLUGIN_TYPE = PluginType.COMMAND
-PLUGIN_NAME = "COMMAND test plugin"
+PLUGIN_NAME = "Test command"
 PLUGIN_ID = "test_command"
 
-async def setup(context: CommandContext):
-    logger.info("Hello from the COMMAND test plugin!")
 
-    @context.command
-    async def TEST(*args):
-        await send_system_message(context.user, f"TEST command received with arguments: {args}")
+def setup(context: PluginContext) -> None:
+    @context.command("TEST", help="TEST [text]")
+    def test(call: CommandCall) -> None:
+        call.user.notice(f"Test command works! {' '.join(call.params)}".strip())

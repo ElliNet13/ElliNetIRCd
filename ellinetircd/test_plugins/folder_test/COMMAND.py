@@ -1,16 +1,13 @@
-from ellinetircd.PluginAPI import CommandContext, PluginType
-from ellinetircd.utils import send_system_message
-import logging
+"""Example: plugins can live in subfolders."""
 
-logger = logging.getLogger(__name__)
+from ellinetircd.PluginAPI import CommandCall, PluginContext, PluginType
 
 PLUGIN_TYPE = PluginType.COMMAND
-PLUGIN_NAME = "COMMAND test plugin but in a folder"
-PLUGIN_ID = "test_command_folder"
+PLUGIN_NAME = "Folder test command"
+PLUGIN_ID = "test_folder_command"
 
-async def setup(context: CommandContext):
-    logger.info("Hello from the COMMAND test plugin! (but it is in a folder)")
 
-    @context.command
-    async def FTEST(*args):
-        await send_system_message(context.user, f"TEST command received with arguments: {args}")
+def setup(context: PluginContext) -> None:
+    @context.command("TESTFOLDER")
+    def test_folder(call: CommandCall) -> None:
+        call.user.notice("Test folder command works!")

@@ -1,119 +1,111 @@
-# Originally from aioircd
-# Copyright (c) 2020 Julien Castiaux
-# Original work licensed under the MIT License.
-#
-# Copyright (c) 2026 ElliNet13
-# Modifications licensed under the GNU General Public License v3.0 or later.
+"""Channels and their members."""
 
-import logging
+from __future__ import annotations
+
 import time
-import trio
 from dataclasses import dataclass, field
-from functools import partial
-from typing import Dict, List, Optional, Set, Union
+from typing import TYPE_CHECKING
 
-import ellinetircd
-import ellinetircd.user
-from ellinetircd.utils import mask_matches
+from ellinetircd.protocol.message import Message
+from ellinetircd.protocol.text import mask_matches
 
-logger = logging.getLogger(__name__)
+if TYPE_CHECKING:
+    from ellinetircd.user import User
+
+# Modes without a parameter, plugins can add more with PluginContext.add_channel_mode
+FLAG_MODES = "imnst"
+# i: invite only, m: moderated, n: no messages from outside, s: secret, t: only operators set the topic
 
 
-@dataclass
+@dataclass(slots=True)
 class Ban:
-    """ An entry of a channel ban list (channel mode ``+b``). """
     mask: str
     setter: str
     set_at: int = field(default_factory=lambda: int(time.time()))
 
 
+@dataclass(slots=True)
+class Topic:
+    text: str
+    setter: str
+    set_at: int = field(default_factory=lambda: int(time.time()))
+
+
+@dataclass(slots=True)
+class Membership:
+    op: bool = False
+    voice: bool = False
+
+    def prefixes(self, multi: bool) -> str:
+        """``@+`` for all of them (multi-prefix), only the highest one otherwise."""
+        chars = ("@" if self.op else "") + ("+" if self.voice else "")
+        return chars if multi else chars[:1]
+
+
 class Channel:
-    """
-    The Channel class represents a chat room.
-
-    Attributes:
-        name: str
-            the channel name.
-        users: Set[User]
-            a set of user who is subscribe to the channel.
-        ops: Set[User]
-            the subset of ``users`` that are channel operators (``@``).
-        bans: Dict[str, Ban]
-            the ban list, indexed by the lowercased ban mask.
-    """
-
     def __init__(self, name: str) -> None:
-        """
-        Parameters:
-            name: str
-                the channel name.
-        """
-        self._name = name
-        self.users: Set["ellinetircd.user.User"] = set()
-        self.ops: Set["ellinetircd.user.User"] = set()
-        self.bans: Dict[str, Ban] = {}
+        self.name = name
+        self.created_at = int(time.time())
+        self.topic: Topic | None = None
+        self.members: dict[User, Membership] = {}
+        self.flags: set[str] = {"n", "t"}
+        self.key: str | None = None
+        self.limit: int | None = None
+        self.bans: dict[str, Ban] = {}
+        self.invited: set[User] = set()
 
     def __str__(self) -> str:
-        """
-        We represents the channel object by his name.
+        return self.name
 
-        Return: str
-            the name of the channel.
-        """
-        return self._name
+    def __repr__(self) -> str:
+        return f"Channel({self.name!r}, {len(self.members)} members)"
 
-    @property
-    def name(self) -> str:
-        """
-        Getter for private attributes channel name.
+    # -- members ---------------------------------------------------------------------------------
 
-        Returns: str 
-            the name of the channel.
-        """
-        return self._name
+    def has(self, user: User) -> bool:
+        return user in self.members
 
-    def remove_user(self, user: "ellinetircd.user.User") -> None:
-        """ Drop ``user`` from the channel, along with its operator status. """
-        self.users.discard(user)
-        self.ops.discard(user)
-        user.channels.discard(self)
+    def is_op(self, user: User) -> bool:
+        member = self.members.get(user)
+        return member is not None and member.op
 
-    def is_banned(self, user: "ellinetircd.user.User") -> bool:
-        """ Whether the hostmask of ``user`` matches a mask of the ban list. """
-        return any(mask_matches(ban.mask, user.hostmask) for ban in self.bans.values())
+    def can_speak(self, user: User) -> bool:
+        member = self.members.get(user)
+        if member is None:
+            return "n" not in self.flags and "m" not in self.flags
+        return "m" not in self.flags or member.op or member.voice
 
-    def _log_messages(self, messages: List[str]) -> None:
-        """
-        Log all messages sent to a client.
-        
-        Parameters: List[str]
-            A list of messages send to the client.
-        """
-        for message in messages:
-            logger.log(ellinetircd.IO, "send to %s: %s", self, message)
+    def can_moderate(self, user: User) -> bool:
+        """Channel operators, and IRC operators anywhere, may kick, ban and change modes."""
+        return self.is_op(user) or user.is_oper
 
-    async def send(
-        self,
-        messages: Union[str, List[str]],
-        skipusers: Optional[Set["ellinetircd.user.User"]] = None,
-    ) -> None:
-        """"
-        Send many messages to each user subscribed to this channel.
-        
-        Parameters:
-            messages: Union[str, List[str]]
-                Messages to send to the users.
-            skipusers: Set[User]
-                A set of users to skip sending messages to.
-        """
-        if isinstance(messages, str):
-            messages = [messages]
+    def is_banned(self, user: User) -> bool:
+        return any(mask_matches(ban.mask, user.source) for ban in self.bans.values())
 
-        async with trio.open_nursery() as nursery:
-            self._log_messages(messages)
-            for user in self.users.difference(skipusers or set()):
-                nursery.start_soon(partial(
-                    user.send,
-                    messages,
-                    log=logger.isEnabledFor(logging.DEBUG)
-                ))
+    def visible_to(self, user: User) -> bool:
+        return "s" not in self.flags or user in self.members or user.is_oper
+
+    # -- modes -----------------------------------------------------------------------------------
+
+    def mode_string(self, reveal_params: bool) -> str:
+        """``+nt`` or ``+ntk secret`` and the like, the key and limit only for members."""
+        letters = "".join(sorted(self.flags))
+        params: list[str] = []
+        if self.key is not None:
+            letters += "k"
+            if reveal_params:
+                params.append(self.key)
+        if self.limit is not None:
+            letters += "l"
+            if reveal_params:
+                params.append(str(self.limit))
+        return " ".join([f"+{letters}", *params])
+
+    # -- sending ---------------------------------------------------------------------------------
+
+    def broadcast(self, message: Message, *, exclude: User | None = None, cap: str | None = None) -> None:
+        """Send ``message`` to the members, optionally only those with a capability."""
+        for member in list(self.members):
+            if member is exclude or (cap is not None and cap not in member.caps):
+                continue
+            member.send(message)

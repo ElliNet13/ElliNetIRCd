@@ -1,8 +1,9 @@
-# Copyright (c) 2026 ElliNet13
-# Licensed under the GNU General Public License v3.0 or later.
+"""Brute force and flood protection."""
+
+from __future__ import annotations
 
 import time
-from typing import Callable, Dict, List
+from collections.abc import Callable
 
 
 class FailureLimiter:
@@ -18,10 +19,10 @@ class FailureLimiter:
         self.max_failures = max_failures
         self.window = window
         self._clock = clock
-        self._failures: Dict[str, List[float]] = {}
+        self._failures: dict[str, list[float]] = {}
 
-    def _recent(self, key: str) -> List[float]:
-        """ The failures of ``key`` still in the window, forgetting the others. """
+    def _recent(self, key: str) -> list[float]:
+        """The failures of ``key`` still in the window, forgetting the others."""
         limit = self._clock() - self.window
         recent = [at for at in self._failures.get(key, []) if at > limit]
         if recent:
@@ -31,7 +32,7 @@ class FailureLimiter:
         return recent
 
     def retry_after(self, *keys: str) -> float:
-        """ Seconds until none of ``keys`` is locked anymore, 0 if none is. """
+        """Seconds until none of ``keys`` is locked anymore, 0 if none is."""
         now = self._clock()
         wait = 0.0
         for key in keys:
@@ -41,13 +42,37 @@ class FailureLimiter:
         return max(wait, 0.0)
 
     def fail(self, *keys: str) -> None:
-        """ Record a failure for each of ``keys``. """
+        """Record a failure for each of ``keys``."""
         now = self._clock()
         for key in keys:
             recent = self._recent(key)
             recent.append(now)
-            self._failures[key] = recent[-self.max_failures:]
+            self._failures[key] = recent[-self.max_failures :]
 
     def clear(self, *keys: str) -> None:
         for key in keys:
             self._failures.pop(key, None)
+
+    def clear_all(self) -> None:
+        self._failures.clear()
+
+
+class TokenBucket:
+    """Allows bursts of up to ``burst`` events, then ``rate`` events per second."""
+
+    def __init__(self, burst: int, rate: float, clock: Callable[[], float] = time.monotonic) -> None:
+        self.burst = burst
+        self.rate = rate
+        self._clock = clock
+        self._tokens = float(burst)
+        self._updated = clock()
+
+    def take(self, cost: float = 1.0) -> bool:
+        """Spend ``cost`` tokens, returns False (and spends nothing) if there are not enough."""
+        now = self._clock()
+        self._tokens = min(self.burst, self._tokens + (now - self._updated) * self.rate)
+        self._updated = now
+        if self._tokens < cost:
+            return False
+        self._tokens -= cost
+        return True
