@@ -39,8 +39,9 @@ async def test_register_twice_and_usage(connect: Connect) -> None:
     alice = await connect("alice")
     assert "Usage" in await nickserv(alice, "REGISTER")
     await alice.drain()  # the usage text is two lines
-    assert await nickserv(alice, "REGISTER pw") == "Registration successful."
-    assert "already registered" in await nickserv(alice, "REGISTER pw")
+    assert "at least 8" in await nickserv(alice, "REGISTER pw")
+    assert await nickserv(alice, "REGISTER hunter22") == "Registration successful."
+    assert "already registered" in await nickserv(alice, "REGISTER hunter22")
     assert "Unknown command" in await nickserv(alice, "DANCE")
     assert "Could not understand" in await nickserv(alice, 'REGISTER "unbalanced')
 
@@ -206,3 +207,117 @@ async def test_account_tag_and_account_notify(connect: Connect) -> None:
 async def test_server_password_is_not_an_account_password(connect: Connect) -> None:
     client = await connect()
     await client.register("plain", password="anything")  # no server password configured: ignored
+
+
+async def test_passwd(connect: Connect) -> None:
+    alice = await connect("alice")
+    assert "sign in first" in await nickserv(alice, "PASSWD hunter22 newpassword")
+    await nickserv(alice, "REGISTER hunter22")
+    assert "Usage" in await nickserv(alice, "PASSWD only-one")
+    assert "at least 8" in await nickserv(alice, "PASSWD hunter22 short")
+    assert "different" in await nickserv(alice, "PASSWD hunter22 hunter22")
+    assert "Incorrect password" in await nickserv(alice, "PASSWD wrongpass newpassword")
+    assert await nickserv(alice, "PASSWD hunter22 newpassword") == "Your password has been changed."
+    await alice.send("QUIT")
+    assert await alice.closed()
+
+    again = await connect()
+    await again.register("alice")
+    assert await nickserv(again, "IDENTIFY hunter22") == "Incorrect password."
+    assert await nickserv(again, "IDENTIFY newpassword") == "Login successful."
+
+
+async def test_passwd_counts_toward_lockout(connect: Connect) -> None:
+    alice = await connect("alice")
+    await nickserv(alice, "REGISTER hunter22")
+    for _ in range(3):
+        assert "Incorrect password" in await nickserv(alice, "PASSWD wrongpass newpassword")
+    assert "Too many wrong passwords" in await nickserv(alice, "PASSWD hunter22 newpassword")
+
+
+async def test_drop_deletes_the_account(connect: Connect) -> None:
+    alice = await connect("alice", "account-notify")
+    watcher = await connect("watch", "account-notify")
+    for client in (alice, watcher):
+        await client.send("JOIN #room")
+    await nickserv(alice, "REGISTER hunter22")
+    await watcher.drain()
+
+    assert "Usage" in await nickserv(alice, "DROP")
+    await alice.drain()  # the usage text is two lines
+    assert "Incorrect password" in await nickserv(alice, "DROP wrongpass")
+    assert "has been deleted" in await nickserv(alice, "DROP hunter22")
+    assert (await watcher.expect("ACCOUNT")).params == ("*",)
+    assert "not a registered nickname" in await nickserv(alice, "INFO alice")
+    assert "sign in first" in await nickserv(alice, "DROP hunter22")
+
+    # the nickname can be registered again, by anybody
+    other = await connect("other")
+    await other.send("NICK carol")
+    await other.expect("NICK")
+    assert await nickserv(other, "REGISTER somethingelse") == "Registration successful."
+
+
+async def test_drop_signs_out_every_session(connect: Connect) -> None:
+    alice = await connect("alice")
+    await nickserv(alice, "REGISTER hunter22")
+    client = await connect()
+    await client.send("CAP REQ :sasl")
+    await client.expect("CAP")
+    await client.send("AUTHENTICATE PLAIN")
+    await client.expect("AUTHENTICATE")
+    await client.send(f"AUTHENTICATE {plain('alice', 'hunter22')}")
+    await client.expect("903")
+    await client.send("CAP END")
+    await client.send("NICK other")
+    await client.send("USER o 0 * :o")
+    await client.until("376", "422")
+
+    await nickserv(alice, "DROP hunter22")
+    notices = [m.params[-1] for m in await client.drain() if m.command == "NOTICE"]
+    assert any("has been deleted" in text for text in notices)
+    assert "sign in first" in await nickserv(client, "DROP hunter22")
+
+
+async def test_logout(connect: Connect) -> None:
+    alice = await connect("alice")
+    assert "not signed in" in await nickserv(alice, "LOGOUT")
+    await nickserv(alice, "REGISTER hunter22")
+    assert "signed out" in await nickserv(alice, "LOGOUT")
+    await alice.send("PRIVMSG alice :hi")
+    await alice.expect("451")  # the nickname is registered, so it needs a sign in again
+    assert await nickserv(alice, "IDENTIFY hunter22") == "Login successful."
+    await alice.send("PRIVMSG alice :hi")
+    await alice.expect("PRIVMSG")
+
+
+async def test_set_email_and_info(connect: Connect) -> None:
+    alice = await connect("alice")
+    bob = await connect("bob")
+    assert "sign in first" in await nickserv(alice, "SET EMAIL a@example.org")
+    await nickserv(alice, "REGISTER hunter22 first@example.org")
+    assert "Usage" in await nickserv(alice, "SET COLOUR red")
+    assert "does not look like" in await nickserv(alice, "SET EMAIL nonsense")
+    assert "now a@example.org" in await nickserv(alice, "SET EMAIL a@example.org")
+
+    async def lines(client: Client, command: str) -> list[str]:
+        await client.drain()
+        await client.send(f"PRIVMSG NickServ :{command}")
+        return [m.params[-1] for m in await client.drain(0.4) if m.command == "NOTICE"]
+
+    own = await lines(alice, "INFO")
+    assert own[0] == "Account: alice"
+    assert own[1].startswith("Registered: ")
+    assert own[3] == "Email: a@example.org"
+    other = await lines(bob, "INFO alice")
+    assert other[0] == "Account: alice" and len(other) == 3  # others do not see the email
+
+    assert "removed" in await nickserv(alice, "SET EMAIL NONE")
+
+
+async def test_help_lists_new_commands(connect: Connect) -> None:
+    alice = await connect("alice")
+    await alice.send("PRIVMSG NickServ :HELP")
+    text = " ".join(m.params[-1] for m in await alice.drain() if m.command == "NOTICE")
+    for name in ("PASSWD", "DROP", "LOGOUT", "INFO", "SET EMAIL"):
+        assert name in text

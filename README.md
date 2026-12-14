@@ -53,11 +53,36 @@ option. The server listens on all interfaces unless you set `addr`.
 ### Operators
 
 `opers.yaml` lists the nicknames that become operators. If such a nickname has an account, the user must sign in to
-it first.
+it first. `/msg OperServ REHASH` reads the file again.
 
 ```yaml
-- YourNick
+opers:
+  - YourNick
 ```
+
+### Services
+
+Talk to them with `/msg NickServ HELP` and `/msg OperServ HELP`.
+
+| NickServ | |
+| --- | --- |
+| `REGISTER <password> [email]` | Create an account for your nickname (passwords are 8 to 200 characters) |
+| `IDENTIFY <password>` / `LOGOUT` | Sign in and out |
+| `PASSWD <old> <new>` | Change your password |
+| `SET EMAIL <address\|NONE>` | Change or remove the stored email |
+| `INFO [nickname]` | When it was registered; the email is shown to the owner and to operators only |
+| `GHOST <nickname> <password>` | Disconnect someone using your nickname |
+| `DROP <password>` | Delete your account for good |
+
+| OperServ (operators only) | |
+| --- | --- |
+| `STATS`, `INFO <nick>`, `CHANNELS` | Server load, who someone is, every channel (secret ones too) |
+| `KILL <nick> [reason]`, `GLOBAL <message>` | Disconnect a user, notice everybody |
+| `DROP <account>`, `RESETPASS <account> <password>` | Delete an account, set a new password |
+| `PLUGINS`, `UNLOAD <id>` | List plugins, stop one |
+| `REHASH`, `SHUTDOWN [reason]` | Reload the opers and MOTD files, stop the server |
+
+Everything an operator changes is written to the log at `SECURITY` level.
 
 ## Plugins
 

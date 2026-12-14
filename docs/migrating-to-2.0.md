@@ -14,6 +14,9 @@
 - Configuration can come from a TOML file (`ellinetircd.toml` or `--config`); environment variables still work and
   win over the file. Unknown settings in the file are an error.
 - NickServ answers with `NOTICE` instead of `PRIVMSG`.
+- Passwords for new accounts must be 8 to 200 characters. Existing accounts keep working.
+- NickServ gained `LOGOUT`, `PASSWD`, `SET EMAIL`, `INFO` and `DROP`. OperServ gained `STATS`, `INFO`, `CHANNELS`,
+  `KILL`, `GLOBAL`, `DROP`, `RESETPASS` and `UNLOAD`.
 - Passwords are checked with per-IP and per-account lockouts (`AUTH_MAX_FAILURES`, `AUTH_LOCKOUT`).
 - Clients get flood control and a send queue limit (`FLOOD_BURST`, `FLOOD_RATE`).
 - Lines are limited to 512 bytes (8191 more for tags) and must be UTF-8.

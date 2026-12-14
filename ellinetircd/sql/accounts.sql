@@ -18,3 +18,15 @@ INSERT INTO accounts (name, password_hash, email, registered_at) VALUES (?, ?, ?
 
 -- name: set_hash
 UPDATE accounts SET password_hash = ? WHERE name = ?;
+
+-- name: delete
+DELETE FROM accounts WHERE name = ?;
+
+-- name: info
+SELECT name, email, registered_at FROM accounts WHERE name = ?;
+
+-- name: set_email
+UPDATE accounts SET email = ? WHERE name = ?;
+
+-- name: count
+SELECT COUNT(*) FROM accounts;

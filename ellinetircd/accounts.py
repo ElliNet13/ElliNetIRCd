@@ -6,6 +6,7 @@ import logging
 import sqlite3
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import trio
@@ -15,6 +16,25 @@ from argon2.exceptions import InvalidHashError, VerificationError
 from ellinetircd.sqlfile import load_queries
 
 logger = logging.getLogger(__name__)
+
+MIN_PASSWORD_LENGTH = 8
+MAX_PASSWORD_LENGTH = 200
+
+
+def password_problem(password: str) -> str | None:
+    """Why a new password is not acceptable, or ``None`` if it is fine."""
+    if len(password) < MIN_PASSWORD_LENGTH:
+        return f"Passwords must be at least {MIN_PASSWORD_LENGTH} characters long."
+    if len(password) > MAX_PASSWORD_LENGTH:
+        return f"Passwords can be at most {MAX_PASSWORD_LENGTH} characters long."
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class AccountInfo:
+    name: str
+    email: str | None
+    registered_at: int
 
 
 class AccountExistsError(Exception):
@@ -68,6 +88,28 @@ class AccountStore:
                 self._db.execute(self._queries["set_hash"], (self._hasher.hash(password), canonical))
         return canonical
 
+    def _delete(self, name: str) -> bool:
+        with self._lock:
+            return self._db.execute(self._queries["delete"], (name,)).rowcount > 0
+
+    def _set_password(self, name: str, password: str) -> bool:
+        password_hash = self._hasher.hash(password)
+        with self._lock:
+            return self._db.execute(self._queries["set_hash"], (password_hash, name)).rowcount > 0
+
+    def _info(self, name: str) -> AccountInfo | None:
+        with self._lock:
+            row = self._db.execute(self._queries["info"], (name,)).fetchone()
+        return None if row is None else AccountInfo(*row)
+
+    def _set_email(self, name: str, email: str | None) -> bool:
+        with self._lock:
+            return self._db.execute(self._queries["set_email"], (email, name)).rowcount > 0
+
+    def _count(self) -> int:
+        with self._lock:
+            return int(self._db.execute(self._queries["count"]).fetchone()[0])
+
     # -- asynchronous API ----------------------------------------------------------------------
 
     async def exists(self, name: str) -> bool:
@@ -80,3 +122,19 @@ class AccountStore:
     async def verify(self, name: str, password: str) -> str | None:
         """The canonical name of the account if ``password`` is its password, else ``None``."""
         return await trio.to_thread.run_sync(self._verify, name, password)
+
+    async def delete(self, name: str) -> bool:
+        """Remove an account. Returns whether there was one."""
+        return await trio.to_thread.run_sync(self._delete, name)
+
+    async def set_password(self, name: str, password: str) -> bool:
+        return await trio.to_thread.run_sync(self._set_password, name, password)
+
+    async def info(self, name: str) -> AccountInfo | None:
+        return await trio.to_thread.run_sync(self._info, name)
+
+    async def set_email(self, name: str, email: str | None) -> bool:
+        return await trio.to_thread.run_sync(self._set_email, name, email)
+
+    async def count(self) -> int:
+        return await trio.to_thread.run_sync(self._count)

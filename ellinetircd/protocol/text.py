@@ -88,7 +88,7 @@ def mask_matches(mask: str, text: str) -> bool:
 
 _SECRET_RE = re.compile(
     r"^(?P<tags>@\S+ )?(?P<source>:\S+ )?"
-    r"(?P<command>PASS|AUTHENTICATE|(?:PRIVMSG|NOTICE) NickServ :(?:IDENTIFY|LOGIN|REGISTER|GHOST))\b.*$",
+    r"(?P<command>PASS|AUTHENTICATE|(?:PRIVMSG|NOTICE) (?:NickServ :(?:IDENTIFY|LOGIN|REGISTER|GHOST|PASSWD|CHANGEPASS|DROP)|OperServ :RESETPASS))\b.*$",
     re.IGNORECASE,
 )
 

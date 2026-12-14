@@ -335,6 +335,28 @@ class Server:
             await self.refresh_nick_state(user)
         await self.events.emit(UserIdentified(user, account))
 
+    async def logout(self, user: User) -> None:
+        """Sign the user out of their account. A registered nick then needs a new sign in."""
+        if user.account is None:
+            return
+        user.account = None
+        if user.registered:
+            message = Message("ACCOUNT", ("*",), user.source)
+            for peer in user.peers():
+                if "account-notify" in peer.caps:
+                    peer.send(message)
+            await self.refresh_nick_state(user)
+
+    async def drop_account(self, account: str) -> bool:
+        """Delete an account and sign out everybody who was using it. Returns whether it existed."""
+        if not await self.accounts.delete(account):
+            return False
+        for user in list(self.connections):
+            if user.account is not None and fold(user.account) == fold(account):
+                await self.logout(user)
+                user.notice(f"The account {account} has been deleted.")
+        return True
+
     # -- connections -----------------------------------------------------------------------------
 
     async def handle_connection(self, stream: trio.abc.HalfCloseableStream, secure: bool = False) -> None:
@@ -641,6 +663,15 @@ class Server:
                 if self._stopping:
                     raise KeyboardInterrupt
                 await self.shutdown("Server shutting down")
+
+    @property
+    def stopping(self) -> bool:
+        return self._stopping
+
+    def request_shutdown(self, reason: str = "Server shutting down") -> None:
+        """Stop the server from a task that the shutdown itself would cancel (a plugin's, for example)."""
+        if self._nursery is not None and not self._stopping:
+            self._nursery.start_soon(self.shutdown, reason)
 
     async def shutdown(self, reason: str = "Server shutting down") -> None:
         """Tell everybody, give the connections a moment to flush, and stop."""
