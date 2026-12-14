@@ -51,6 +51,7 @@ jobs:
   executables:
     name: Executable for ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
 
     # Needed to attach files to the release
     permissions:
@@ -122,6 +123,7 @@ jobs:
       run: ls -la build/nuitka
 
     - name: Smoke test
+      timeout-minutes: 8
       run: python packaging/smoke_test.py "build/nuitka/${{ matrix.file }}"
 
     - name: Add to the release
