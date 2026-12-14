@@ -45,3 +45,71 @@ jobs:
 
     - name: Publish
       uses: pypa/gh-action-pypi-publish@release/v1
+
+  executables:
+    name: Executable for ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+
+    # Needed to attach files to the release
+    permissions:
+      contents: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - name: Linux
+          os: ubuntu-latest
+          file: ellinetircd-linux-x86_64
+        - name: Windows
+          os: windows-latest
+          file: ellinetircd-windows-x86_64.exe
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+    - name: Check out release tag
+      uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.release.tag_name }}
+
+    - name: Write version
+      run: echo "${{ github.event.release.tag_name }}" | sed 's/^v//' > version.txt
+
+    - name: Set up Python 3.13
+      uses: actions/setup-python@v7
+      with:
+        python-version: "3.13"
+
+    - name: Install patchelf
+      if: runner.os == 'Linux'
+      run: sudo apt-get install -y patchelf
+
+    - name: Install
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install . "nuitka>=4.4" zstandard
+
+    - name: Windows file version
+      if: runner.os == 'Windows'
+      # Windows wants numbers only (1.4.0.dev2 becomes 1.4.0)
+      run: |
+        number=$(grep -oE '^[0-9]+(\.[0-9]+){0,3}' version.txt)
+        echo "NUITKA_EXTRA=--file-version=$number --product-version=$number" >> "$GITHUB_ENV"
+
+    - name: Build
+      # The settings are the nuitka-project lines at the top of packaging/ellinetircd_exe.py
+      run: python -m nuitka packaging/ellinetircd_exe.py $NUITKA_EXTRA
+
+    - name: Smoke test
+      run: python packaging/smoke_test.py "build/nuitka/${{ matrix.file }}"
+
+    - name: Add to the release
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        cd build/nuitka
+        sha256sum "${{ matrix.file }}" > "${{ matrix.file }}.sha256"
+        gh release upload "${{ github.event.release.tag_name }}" "${{ matrix.file }}" "${{ matrix.file }}.sha256" --clobber --repo "${{ github.repository }}"

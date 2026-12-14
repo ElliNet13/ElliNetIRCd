@@ -1,0 +1,48 @@
+# ElliNetIRCd configuration. This file was written because none existed.
+#
+# Every setting is commented out and shows its default or an example: remove the "#" to change one.
+# Environment variables (HOST, PORT, LOGLEVEL, ...) override this file. See the README for the list.
+
+# The server's name, defaults to this machine's hostname
+# host = "irc.example.org"
+# network = "ElliNetIRCd"
+
+# Where to listen. Without addr the server listens on every interface.
+# addr = "127.0.0.1"
+# port = 6667
+
+# Server password (PASS). Leave it out for an open server.
+# password = "letmein"
+
+# TLS: set all three together
+# tls_port = 6697
+# tls_cert = "fullchain.pem"
+# tls_key = "privkey.pem"
+
+# Seconds of silence before the server pings a client, and seconds the client has to answer
+# timeout = 60
+# ping_timeout = 5
+
+# Flood control: lines a client may send at once, and lines per second they earn back
+# flood_burst = 20
+# flood_rate = 2.0
+
+# Wrong passwords before a lockout, and how long the lockout lasts in seconds
+# auth_max_failures = 5
+# auth_lockout = 300
+
+# Files
+# accounts_db = "accounts.db"
+# motd_file = "motd.txt"
+# opers_file = "opers.yaml"
+# data_dir = "."
+
+# DEBUG, INFO, WARNING, ERROR or CRITICAL
+# loglevel = "INFO"
+
+# Folders to load plugins from
+# plugin_dirs = ["plugins"]
+
+# Settings handed to a plugin as context.config, one table per plugin id
+# [plugins.hello]
+# greeting = "howdy"

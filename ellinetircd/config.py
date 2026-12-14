@@ -3,19 +3,40 @@
 from __future__ import annotations
 
 import dataclasses
+import logging
 import os
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from importlib.resources import files
 from pathlib import Path
 from socket import gethostname
 from typing import Any, get_type_hints
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG_FILE = Path("ellinetircd.toml")
 
 
 class ConfigError(Exception):
     """The configuration is invalid."""
+
+
+def write_default_config(path: Path = DEFAULT_CONFIG_FILE) -> bool:
+    """
+    Write the commented example configuration to ``path`` unless something is already there.
+    Returns whether it was written. A folder that cannot be written to is not an error.
+    """
+    template = files("ellinetircd").joinpath("example_config.toml").read_text(encoding="utf-8")
+    try:
+        with path.open("x", encoding="utf-8") as handle:  # "x": never overwrite, even if it appears meanwhile
+            handle.write(template)
+    except FileExistsError:
+        return False
+    except OSError as exc:
+        logger.warning("Could not write %s: %s", path, exc)
+        return False
+    return True
 
 
 @dataclass(slots=True)

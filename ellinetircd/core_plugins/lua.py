@@ -30,6 +30,28 @@ def _runtime_module() -> Any:
     raise ImportError("lupa has no Lua runtime installed")
 
 
+def _lua_getattr(obj: Any, name: str) -> Any:
+    """
+    What Lua sees when it reads an attribute of a Python object. Methods are handed over as plain functions
+    that accept (and drop) the explicit ``self`` of ``obj:method()``. Lupa does that itself only for the method
+    type of the interpreter, which is not what compiled programs (Nuitka) have, so do it here for both.
+    """
+    value = getattr(obj, name)
+    if callable(value) and not isinstance(value, type) and getattr(value, "__self__", None) is obj:
+
+        def method(*args: Any) -> Any:
+            if args and args[0] is obj:
+                args = args[1:]
+            return value(*args)
+
+        return method
+    return value
+
+
+def _lua_setattr(obj: Any, name: str, value: Any) -> None:
+    setattr(obj, name, value)
+
+
 _PHASES = {"registering": REGISTERING, "active": ACTIVE, "registered": REGISTERED, "anytime": ANYTIME}
 
 
@@ -111,7 +133,7 @@ class LuaLanguage(Language):
 
     def create_plugin(self, code: str, filename: str = "No name") -> Plugin:
         lupa = _runtime_module()
-        lua = lupa.LuaRuntime(unpack_returned_tuples=True)
+        lua = lupa.LuaRuntime(unpack_returned_tuples=True, attribute_handlers=(_lua_getattr, _lua_setattr))
         enums = lua.table_from(
             {
                 "PluginType": lua.table_from({member.name: member for member in PluginType}),

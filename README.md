@@ -30,8 +30,9 @@ ellinetircd --config my.toml
 ```
 
 Settings come from, in order of priority: environment variables, a TOML file (`ellinetircd.toml` in the working
-directory, or `--config`), and the defaults. See [`ellinetircd.example.toml`](ellinetircd.example.toml) for every
-option. The server listens on all interfaces unless you set `addr`.
+directory, or `--config`), and the defaults. If there is no
+config file the first start writes `ellinetircd.toml` with every option commented out (it is
+[`example_config.toml`](ellinetircd/example_config.toml)). The server listens on all interfaces unless you set `addr`.
 
 | Environment variable | Setting | Default |
 | --- | --- | --- |
@@ -88,6 +89,10 @@ Everything an operator changes is written to the log at `SECURITY` level.
 
 Drop `.py` or `.lua` files (or packages) in the `plugins` folder. See [docs/plugins.md](docs/plugins.md) for the
 plugin API, and `ellinetircd/test_plugins` for small examples (start with `TEST_PLUGINS=1`).
+
+## Executables
+
+Releases include single-file executables for Linux and Windows, see [docs/building-executables.md](docs/building-executables.md).
 
 ## Upgrading from 1.x
 

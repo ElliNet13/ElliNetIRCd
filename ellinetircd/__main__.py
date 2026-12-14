@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 from pathlib import Path
 
 import trio
 
 import ellinetircd
-from ellinetircd.config import Config, ConfigError
+from ellinetircd.config import DEFAULT_CONFIG_FILE, Config, ConfigError, write_default_config
 from ellinetircd.logs import setup_logging
 from ellinetircd.server import Server
 
@@ -23,6 +24,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=f"ellinetircd {ellinetircd.__version__}")
     args = parser.parse_args(argv)
 
+    # Nothing was asked for and nothing is there: leave a commented example to edit
+    wrote_config = args.config is None and not os.environ.get("CONFIG") and write_default_config()
+
     try:
         config = Config.load(args.config)
     except ConfigError as exc:
@@ -30,6 +34,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     setup_logging(config.loglevel)
+    if wrote_config:
+        logging.getLogger("ellinetircd").info(
+            "No configuration file found, wrote %s with every setting commented out", DEFAULT_CONFIG_FILE
+        )
     server = Server(config)
     try:
         trio.run(lambda: server.serve(handle_signals=True))

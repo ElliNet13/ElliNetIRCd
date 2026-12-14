@@ -51,7 +51,7 @@ version = { file = "version.txt" }
 include = ["ellinetircd", "ellinetircd.*"]
 
 [tool.setuptools.package-data]
-ellinetircd = ["py.typed", "sql/*.sql"]
+ellinetircd = ["py.typed", "sql/*.sql", "example_config.toml"]
 "ellinetircd.test_plugins" = ["*.lua", "*.test"]
 "ellinetircd.core_plugins" = ["*.lua"]
 
@@ -61,7 +61,7 @@ trio_mode = true
 filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]
 
 [tool.pyright]
-include = ["ellinetircd", "tests"]
+include = ["ellinetircd", "tests", "packaging"]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
 reportMissingTypeStubs = false

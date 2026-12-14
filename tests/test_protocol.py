@@ -160,3 +160,24 @@ def test_config_errors(tmp_path, toml: str) -> None:  # type: ignore[no-untyped-
 def test_config_missing_explicit_file(tmp_path) -> None:  # type: ignore[no-untyped-def]
     with pytest.raises(ConfigError):
         Config.load(tmp_path / "missing.toml", {})
+
+
+def test_default_config_is_written_once_and_changes_nothing(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from ellinetircd.config import write_default_config
+
+    file = tmp_path / "ellinetircd.toml"
+    assert write_default_config(file)
+    text = file.read_text()
+    assert text.startswith("# ElliNetIRCd configuration")
+    assert all(line.startswith("#") or not line.strip() for line in text.splitlines())  # everything is commented out
+    assert Config.load(file, {}).port == Config().port
+
+    file.write_text("port = 7000\n")
+    assert not write_default_config(file)  # never overwrites
+    assert file.read_text() == "port = 7000\n"
+
+
+def test_default_config_in_a_read_only_folder_is_not_fatal(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from ellinetircd.config import write_default_config
+
+    assert not write_default_config(tmp_path / "missing-folder" / "ellinetircd.toml")

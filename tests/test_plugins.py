@@ -103,6 +103,18 @@ async def setup(context: PluginContext) -> None:
             if message.is_private and message.sender is not None and message.kind == "PRIVMSG":
                 await bot.privmsg(message.sender, message.text.upper())
 """,
+    "lua_methods.lua": """
+PLUGIN_NAME = "Lua methods"
+PLUGIN_ID = "lua_methods"
+PLUGIN_TYPE = Enum.PluginType.COMMAND
+
+function setup(context)
+    context:command("LUAUSER", function(call)
+        call.user:notice("nick is " .. call.user.nick)
+        call.user.notice(call.user, "explicit self works too")
+    end)
+end
+""",
     "lua_hello.lua": """
 PLUGIN_NAME = "Lua hello"
 PLUGIN_ID = "lua_hello"
@@ -228,3 +240,11 @@ async def test_unload_bot_removes_it(connect: Connect, server) -> None:  # type:
     await server.plugins.unload("echo_bot")
     await alice.send("PRIVMSG EchoBot :hi")
     await alice.expect("401")
+
+
+async def test_lua_methods_of_python_objects(connect: Connect) -> None:
+    # call.user:notice(...) is a method call on a Python object, with and without the explicit self
+    alice = await connect("alice")
+    await alice.send("LUAUSER")
+    notices = [m.params[-1] for m in await alice.drain(0.4) if m.command == "NOTICE"]
+    assert notices == ["nick is alice", "explicit self works too"]
