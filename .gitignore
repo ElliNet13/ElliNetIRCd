@@ -145,7 +145,7 @@ cython_debug/
 .python-version
 
 # ElliNetIRCd data
-plugins/
+/plugins/
 /opers.yaml
 accounts.db
 *.key
